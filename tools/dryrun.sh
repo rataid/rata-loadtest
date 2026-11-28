@@ -25,9 +25,10 @@ fi
 
 # Git Bash on Windows: keep paths as they are and give Docker a Windows path
 export MSYS_NO_PATHCONV=1
-mount_dir="$test_dir"
-if pwd -W >/dev/null 2>&1; then mount_dir="$(cd "$test_dir" && pwd -W)"; fi
+mount_dir="$repo_dir"
+if pwd -W >/dev/null 2>&1; then mount_dir="$(cd "$repo_dir" && pwd -W)"; fi
 
-# --network none: the container has no network access except its own 127.0.0.1
-docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$mount_dir:/mnt/locust" \
-  --entrypoint python "locustio/locust:$version" /mnt/locust/_dryrun_test.py "$@"
+# --network none: the container has no network access except its own 127.0.0.1.
+# The whole repo is mounted and used as the working directory, so tests can import common/.
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$mount_dir:/mnt/locust" -w /mnt/locust \
+  --entrypoint python "locustio/locust:$version" "tests/$test_name/_dryrun_test.py" "$@"

@@ -24,6 +24,10 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCUSTFILE = os.path.join(HERE, "locustfile.py")
+# The repo root, so the locustfile can import common/ (as when Locust starts from the repo root).
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+# This folder, for the test's own helper file (_stl_presign_upload.py), as Locust does.
+sys.path.insert(0, HERE)
 
 
 # ---------------------------------------------------------------- fake server
@@ -141,6 +145,8 @@ def main(only):
     spec = importlib.util.spec_from_file_location("locustfile_under_test", LOCUSTFILE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    from common import short_body
+    from _stl_presign_upload import upload_target
     failures = []
 
     def check(name, ok, detail=""):
@@ -210,7 +216,7 @@ def main(only):
     @scenario
     def helpers():
         """pure helper functions"""
-        t = mod.upload_target
+        t = upload_target
         link = "https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
         check("Linode link is sent to the proxy, same path and query",
               t(link, "https://proxy.test") == ("https://proxy.test/a/b/c.stl?X-Amz-Signature=s&x=1", "proxy"))
@@ -220,9 +226,9 @@ def main(only):
         already = "https://proxy-sandbox-dynamic.rata.id/a/b/c.stl?X-Amz-Signature=s"
         check("a link that is already the proxy is kept", t(already, "https://proxy.test") == (already, "proxy"))
         xml = "<Error><Code>AccessDenied</Code><RequestId>tx123</RequestId></Error>"
-        check("storage error is summarised as its code (no request id)", mod.short_body(xml) == "AccessDenied")
+        check("storage error is summarised as its code (no request id)", short_body(xml) == "AccessDenied")
         check("error page is summarised as its title",
-              mod.short_body("<html><head><title>413 Request Entity Too Large</title></head></html>")
+              short_body("<html><head><title>413 Request Entity Too Large</title></head></html>")
               == "413 Request Entity Too Large")
 
     @scenario

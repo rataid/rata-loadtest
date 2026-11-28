@@ -21,11 +21,19 @@ Collect these facts (the context form asks for them); most can't be read from th
 ## Script rules
 
 1. **One folder per test** under `tests/<test-name>/` with `locustfile.py`, `README.md` and `results/`.
+   - `locustfile.py` holds **only the flow**: the user class, its tasks and steps, in the order a user does them,
+     so a reviewer reads what the test does without scrolling past plumbing.
+   - Everything else of that test goes in a helper file next to it, named after the folder in snake_case with a
+     leading `_` (`order-list` → `_order_list.py`): the settings (`init_command_line_parser`), timeouts, queries,
+     constants and small helpers. `from _order_list import ...` works because Locust puts the locustfile's folder
+     on the import path.
+   - Code more than one test needs goes in `common/` instead (rule 14).
 2. **No `host` on the user class.** The target is typed into the Host field of the start form, so one field decides
    where every test goes (a class host only shows up as a confusing second Host in the ⚙ settings). Put the
    value to type in the test's README (e.g. `https://gateway-sandbox-dynamic.rata.id`).
-3. **Token in the form only.** Add it as a custom parameter with `is_secret=True`. No env var, no default value,
-   nothing in the Docker command.
+3. **Token in the form only.** Use the shared `--rata-token` field from `common/` (`from common import
+   auth_headers, token, report_missing_token`); don't add a token field of your own. It is `is_secret`, has no
+   default, and is never set through an env var or the Docker command.
 4. **Settings as custom parameters** (`include_in_web_ui` is the default for parser arguments added in
    `init_command_line_parser`). Write number defaults with the right type: a float setting needs a float default
    (`16.0`), otherwise the dashboard refuses decimals.
@@ -48,11 +56,17 @@ Collect these facts (the context form asks for them); most can't be read from th
 14. **Works next to the other tests.** The VM loads every test at once (`locust -f tests/ --class-picker`, see
     `vm/README.md`), so:
     - only `locustfile.py` may be a plain name: any other `.py` file under `tests/` starts with `_`
-      (`_dryrun_test.py`, `_helpers.py`), or Locust imports it as a test;
+      (`_dryrun_test.py`, `_order_list.py`), or Locust imports it as a test;
+    - a test's helper file is named after its folder (`_order_list.py`, never a generic `_helpers.py`): Python
+      imports each module name once, so two tests with a `_helpers.py` would silently share the first one loaded;
     - the user class is named after the test folder in PascalCase plus `User` (`stl-presign-upload` →
       `StlPresignUploadUser`): it is the name shown in the dashboard picker, and it stays unique;
-    - custom parameter names don't clash with another test's: check the existing tests before adding one. Locust
-      fails at startup on a duplicate, and the VM then keeps the old version;
+    - custom parameter names don't clash with another test's: start a test's own fields with a short prefix
+      (`--orders-rows`), and put fields every test needs in `common/` instead (Python imports it once, so it is
+      added once). Locust fails at startup on a duplicate, and the VM then keeps the old version;
+    - shared code lives in `common/` at the repo root (Locust docs, "How to structure your test code"). Locust is
+      always started from the repo root (run-local, the dry run, the debugger and the VM), so `from common import
+      ...` works; a dry run adds the repo root to `sys.path` itself;
     - no code at module level that does work (requests, file writes): importing the file must be harmless.
 
 ## README for each test
@@ -81,7 +95,8 @@ Copy the structure of `tests/stl-presign-upload/README.md`:
 2. **Load it in the same Locust version as the VM** (`.\run-local.ps1 -Version <x.y.z>` on Windows,
    `VERSION=<x.y.z> ./run-local.sh` on macOS/Linux) and check every setting
    appears on the start form. Also check it loads together with the other tests, as on the VM:
-   `docker run --rm -v "<repo>/tests:/t" locustio/locust:<x.y.z> -f /t --list` must list every test's user class.
+   `docker run --rm -v "<repo>:/r" -w /r locustio/locust:<x.y.z> -f tests --list` must list every test's user
+   class.
 3. **Rehearse locally** against sandbox with 1 user and small values.
 4. **Review:** someone other than the author checks how much data the test creates and how hard it hits each
    service.

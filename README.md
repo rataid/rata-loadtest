@@ -13,6 +13,7 @@ rata-loadtest/
 ├── run-local.ps1/.sh      run a test's dashboard locally in Docker
 ├── tools/
 │   └── dryrun.ps1/.sh     run a test's dry run (fake server, no network)
+├── common/                code shared by every test: the token field, GraphQL and failure helpers
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
 ├── .claude/skills/
@@ -22,7 +23,8 @@ rata-loadtest/
     │   └── CONTEXT.md     the context form
     └── <test-name>/
         ├── CONTEXT.md       what to test and why (filled-in form)
-        ├── locustfile.py    the test
+        ├── locustfile.py    the test: only the flow (user class, tasks, steps)
+        ├── _<test_name>.py  its settings, queries, timeouts and helpers
         ├── _dryrun_test.py  checks the test against a fake server (tests that write data)
         ├── README.md        how to run it, what to watch, report template
         └── results/         one report per real run
@@ -36,6 +38,9 @@ behavior: `.ps1` for Windows (PowerShell) and `.sh` for macOS and Linux (bash); 
 | Test | What it checks |
 |---|---|
 | [stl-presign-upload](tests/stl-presign-upload/README.md) | Design Export STL upload through presigned URLs and the Linode assets proxy |
+| [order-list](tests/order-list/README.md) | Order list (`filteredOrders`): open, status tabs, paging and search with many users. Read-only |
+
+All tests share one token field (`rata-token`), so with several tests loaded you type the token once.
 
 ## Create a new test
 

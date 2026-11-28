@@ -1,0 +1,193 @@
+query FilteredOrders(
+  $where: OrderWhereInput
+  $orderBy: [OrderOrderByWithRelationInput!]
+  $first: Int
+  $after: String
+  $last: Int
+  $before: String
+  $query: String
+  $partnerIds: [Cuid!]
+) {
+  filteredOrders(
+    where: $where
+    orderBy: $orderBy
+    first: $first
+    after: $after
+    last: $last
+    before: $before
+    query: $query
+    partnerIds: $partnerIds
+  ) {
+    nodes {
+      id
+      ref
+      notes
+      orderDate
+      createdAt
+      orderDate
+      itemCount
+      itemQuantity
+      subtotal
+      subtotalDiscount
+      subtotalVoucherDiscount
+      subtotalInternalVoucherDiscount
+      adminFee
+      discount
+      total
+      totalPayment
+      status
+      customerId
+      customerName
+      customerPhone
+      customerEmail
+      customerNotes
+      paymentType
+      paymentScheme
+      isOrderCancellable
+      customer {
+        id
+        name
+        phone
+        partners {
+          id
+          code
+          name
+        }
+        customerBrands(orderBy: [{ createdAt: asc }]) {
+          id
+          brand {
+            colorHex
+            abbr
+          }
+        }
+        customerLabels(orderBy: [{ seqLabel: asc }]) {
+          id
+          remark
+          label {
+            name
+            isHidden
+            isActive
+          }
+        }
+        region {
+          id
+          subdistrict
+          cityTitle
+          city
+          provinceName
+        }
+        avatar {
+          id
+          url
+        }
+      }
+      unit {
+        id
+        name
+        avatar {
+          id
+          url
+        }
+        address {
+          id
+          region {
+            id
+            provinceName
+            cityTitle
+            city
+            subdistrict
+            urban
+          }
+        }
+        partner {
+          id
+          code
+          name
+        }
+      }
+      orderItems(orderBy: { seq: asc }) {
+        id
+        title
+        thumbnailUrl
+        price
+        discount
+        subtotal
+        quantity
+        voucherDiscount
+        refundedQuantity
+        customerVouchers {
+          id
+          voucherCode
+        }
+        plannedOrderItem {
+          id
+          title
+          price
+        }
+        plannedOrderProduct {
+          id
+          title
+          price
+          quantity
+          orderedQuantity
+          product {
+            id
+            abbr
+            title
+            description
+            price
+            type
+            medias {
+              id
+              url
+            }
+          }
+        }
+        refundItems {
+          id
+          quantity
+        }
+        product {
+          id
+          title
+          abbr
+          type
+          description
+          price
+          medias {
+            id
+            url
+          }
+        }
+      }
+      refunds {
+        id
+      }
+      orderPayments {
+        id
+        snapStatus
+        snapIsFailed
+        isSystem
+        status
+        debit
+        paymentMethod {
+          id
+          name
+          group {
+            id
+            slug
+            name
+          }
+        }
+      }
+    }
+    totalCount
+    totalPages
+    pageInfo {
+      hasNextPage
+      hasPreviousPage
+      startCursor
+      endCursor
+    }
+  }
+}

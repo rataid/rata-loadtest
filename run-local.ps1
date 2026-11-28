@@ -39,4 +39,5 @@ if ($Detach) {
   Write-Host "Press Ctrl+C to stop."
 }
 
-docker run --rm $mode --name $name -p "${Port}:8089" -v "${testDir}:/mnt/locust" "locustio/locust:$Version" -f /mnt/locust/locustfile.py @LocustArgs
+# The whole repo is mounted and used as the working directory, so tests can import common/.
+docker run --rm $mode --name $name -p "${Port}:8089" -v "${PSScriptRoot}:/mnt/locust" -w /mnt/locust "locustio/locust:$Version" -f "tests/$Test/locustfile.py" @LocustArgs

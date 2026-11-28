@@ -11,7 +11,7 @@ Two ways to start:
 - `/new-loadtest tests/<name>/CONTEXT.md`: the form is already filled in. Skip to step 3 (and still ask about
   anything missing).
 
-Always read `CLAUDE.md` (the rules) and the reference test `tests/stl-presign-upload/` (`CONTEXT.md`,
+Always read `CLAUDE.md` (the rules) and the reference test `tests/stl-presign-upload/` (`CONTEXT.md`, `_stl_presign_upload.py`,
 `locustfile.py`, `README.md`, `_dryrun_test.py`) before writing anything.
 
 ## 1. Interview
@@ -78,7 +78,10 @@ If the context came as an argument, read it and the code as in step 1. Stop and 
 ## 4. Write the test
 
 In the test folder, following `CLAUDE.md` and the reference:
-- `locustfile.py`: no host on the user class (the README says what to type in Host), token as a secret custom parameter, settings with correctly typed defaults, bounded
+- `locustfile.py` holds only the flow (user class, tasks, steps in the user's order); its settings, timeouts,
+  queries, constants and helpers go in `_<test_name>.py` next to it (folder name in snake_case, e.g.
+  `_order_list.py`). Together they have: no host on the user class (the README says what to type in Host), the shared token and
+  GraphQL helpers from `common/` (no token field of its own), its own settings with a short name prefix and with correctly typed defaults, bounded
   work per user, timeouts, grouped failure reasons without URLs, `SETUP` failure for a missing token, `on_stop`
   cleanup, rows named by step, test data labelled with the agreed prefix.
 - `README.md`: same sections as the reference README, filled from the context (cases, settings table, rows,

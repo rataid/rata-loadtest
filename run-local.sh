@@ -38,8 +38,9 @@ fi
 
 # Git Bash on Windows: keep paths as they are and give Docker a Windows path
 export MSYS_NO_PATHCONV=1
-mount_dir="$test_dir"
-if pwd -W >/dev/null 2>&1; then mount_dir="$(cd "$test_dir" && pwd -W)"; fi
+mount_dir="$repo_dir"
+if pwd -W >/dev/null 2>&1; then mount_dir="$(cd "$repo_dir" && pwd -W)"; fi
 
-docker run --rm "$mode" --name "$name" -p "$port:8089" -v "$mount_dir:/mnt/locust" \
-  "locustio/locust:$version" -f /mnt/locust/locustfile.py "$@"
+# The whole repo is mounted and used as the working directory, so tests can import common/.
+docker run --rm "$mode" --name "$name" -p "$port:8089" -v "$mount_dir:/mnt/locust" -w /mnt/locust \
+  "locustio/locust:$version" -f "tests/$test_name/locustfile.py" "$@"

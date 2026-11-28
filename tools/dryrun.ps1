@@ -11,12 +11,14 @@ param(
   [string[]]$Scenarios
 )
 
-$testDir = Join-Path (Split-Path $PSScriptRoot -Parent) "tests\$Test"
+$repoDir = Split-Path $PSScriptRoot -Parent
+$testDir = Join-Path $repoDir "tests\$Test"
 if (-not (Test-Path (Join-Path $testDir "_dryrun_test.py"))) {
   Write-Error "No _dryrun_test.py in tests\$Test"
   exit 1
 }
 
-# --network none: the container has no network access except its own 127.0.0.1
-docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "${testDir}:/mnt/locust" --entrypoint python "locustio/locust:$Version" /mnt/locust/_dryrun_test.py @Scenarios
+# --network none: the container has no network access except its own 127.0.0.1.
+# The whole repo is mounted and used as the working directory, so tests can import common/.
+docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "${repoDir}:/mnt/locust" -w /mnt/locust --entrypoint python "locustio/locust:$Version" "tests/$Test/_dryrun_test.py" @Scenarios
 exit $LASTEXITCODE

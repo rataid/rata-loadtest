@@ -1,0 +1,15 @@
+"""
+Code shared by the tests under tests/ (the pattern from the Locust docs, "How to structure your test code").
+
+Import it from a locustfile with `from common import ...`. It works because Locust is always started from the
+repo root (run-local, the dry run, the debugger and the VM all do this), and Locust adds the current directory to
+the import path. This folder is outside tests/, so Locust never loads it as a test by itself.
+
+Importing it adds the shared form fields once, however many tests import it:
+  --rata-token   sandbox Stackboard token, typed into the form for each run
+"""
+
+from common.auth import auth_headers, report_missing_token, token
+from common.http import failure_reason, gql_post, short_body
+
+__all__ = ["auth_headers", "failure_reason", "gql_post", "report_missing_token", "short_body", "token"]
