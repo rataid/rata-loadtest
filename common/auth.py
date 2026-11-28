@@ -2,7 +2,7 @@
 
 from locust import events
 
-TOKEN_HELP = "Bearer token: localStorage.getItem('rata.token') on sandbox Stackboard"
+TOKEN_HELP = "All tests, required: localStorage.getItem('rata.token') on sandbox Stackboard"
 
 
 @events.init_command_line_parser.add_listener

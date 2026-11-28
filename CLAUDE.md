@@ -37,6 +37,21 @@ Collect these facts (the context form asks for them); most can't be read from th
 4. **Settings as custom parameters** (`include_in_web_ui` is the default for parser arguments added in
    `init_command_line_parser`). Write number defaults with the right type: a float setting needs a float default
    (`16.0`), otherwise the dashboard refuses decimals.
+   The VM shows every test's fields on one form (Locust can't tie a field to a user class), so label them:
+   - name: a short prefix from the test folder (e.g. `order-list` → `--order-…`), so one test's fields sit
+     together on the form;
+   - help text: starts with the test name and whether it must be filled in, e.g.
+     `help="Order list, optional: rows per page ..."`. The dashboard shows it next to the field name. Give every
+     field a working default so only Host and `rata-token` are required; say `required` only when there is none.
+   - **Shared fields for one kind of test.** Tests that do the same kind of work share one set of fields and the
+     code behind them in `common/`, instead of each adding its own copy. Today: every presigned file upload test
+     uses `common/upload.py` (`upload-file-mb`, `upload-files-per-batch`, …, and `upload_file()` for the 3 steps).
+     It passes its own file type, resource key and defaults; `0` in a size or count field means "this test's
+     default" (`upload_settings(opts, DEFAULT_FILE_MB, DEFAULT_FILES_PER_BATCH)`). Every test of a Stackboard list
+     page (cursor paging, search box) subclasses `TableUser` from `common/table.py` (`table-rows`,
+     `table-max-pages`, `table-search-terms`, …, and `show()` / `show_next_page()` / `show_search()`); it sets its
+     query, result field, `orderBy` and default search texts, and writes its tasks (tabs, filters). Share a field
+     only when it means the same thing for every test that reads it.
 5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch) and then stays idle. Never loop
    forever by default: a 10-minute run with an endless loop created many times the planned data in the reference
    test. Make repeating an explicit option.
@@ -61,9 +76,9 @@ Collect these facts (the context form asks for them); most can't be read from th
       imports each module name once, so two tests with a `_helpers.py` would silently share the first one loaded;
     - the user class is named after the test folder in PascalCase plus `User` (`stl-presign-upload` →
       `StlPresignUploadUser`): it is the name shown in the dashboard picker, and it stays unique;
-    - custom parameter names don't clash with another test's: start a test's own fields with a short prefix
-      (`--orders-rows`), and put fields every test needs in `common/` instead (Python imports it once, so it is
-      added once). Locust fails at startup on a duplicate, and the VM then keeps the old version;
+    - custom parameter names don't clash with another test's: the test's prefix (rule 4) keeps them apart, and
+      fields every test needs go in `common/` instead (Python imports it once, so it is added once). Locust fails
+      at startup on a duplicate, and the VM then keeps the old version;
     - shared code lives in `common/` at the repo root (Locust docs, "How to structure your test code"). Locust is
       always started from the repo root (run-local, the dry run, the debugger and the VM), so `from common import
       ...` works; a dry run adds the repo root to `sys.path` itself;

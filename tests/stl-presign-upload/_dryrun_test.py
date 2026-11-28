@@ -146,7 +146,8 @@ def main(only):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     from common import short_body
-    from _stl_presign_upload import upload_target
+    import common.upload as upload_mod
+    from common.upload import upload_settings, upload_target
     failures = []
 
     def check(name, ok, detail=""):
@@ -175,8 +176,8 @@ def main(only):
                     break
                 except Exception:
                     time.sleep(0.2)
-            values = {"--file-mb": "0.2", "--files-per-batch": "6", "--parallel": "3", "--wait-seconds": "0.3",
-                      "--rata-token": "tok", "--proxy-endpoint": base}
+            values = {"--upload-file-mb": "0.2", "--upload-files-per-batch": "6", "--upload-parallel": "3", "--upload-wait-seconds": "0.3",
+                      "--rata-token": "tok", "--upload-proxy-endpoint": base}
             values.update(dict(zip(settings[::2], settings[1::2])))
             args = ["-f", LOCUSTFILE, "--host", base]
             for key, value in values.items():
@@ -184,9 +185,9 @@ def main(only):
             opts = get_parser().parse_args(args=args)
             env = Environment(user_classes=[mod.StlPresignUploadUser], host=base, parsed_options=opts)
             runner = env.create_local_runner()
-            saved = {k: getattr(mod, k) for k in (patch or {})}
+            saved = {k: getattr(upload_mod, k) for k in (patch or {})}
             for key, value in (patch or {}).items():
-                setattr(mod, key, value)
+                setattr(upload_mod, key, value)
             runner.start(users, spawn_rate=users)
             result = types.SimpleNamespace()
             if stop_at is not None:
@@ -202,7 +203,7 @@ def main(only):
             result.state = fetch_state(base)
             runner.quit()
             for key, value in saved.items():
-                setattr(mod, key, value)
+                setattr(upload_mod, key, value)
             return result
         finally:
             server.terminate()
@@ -216,6 +217,16 @@ def main(only):
     @scenario
     def helpers():
         """pure helper functions"""
+        defaults = upload_settings(types.SimpleNamespace(
+            upload_file_mb=0.0, upload_files_per_batch=0, upload_batches_per_user=1, upload_parallel=3,
+            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
+        check("upload fields left at 0 use the test's defaults",
+              (defaults.file_mb, defaults.files_per_batch) == (16.0, 60), defaults)
+        typed = upload_settings(types.SimpleNamespace(
+            upload_file_mb=0.5, upload_files_per_batch=4, upload_batches_per_user=1, upload_parallel=0,
+            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
+        check("typed upload values win; parallel is at least 1",
+              (typed.file_mb, typed.files_per_batch, typed.parallel) == (0.5, 4, 1), typed)
         t = upload_target
         link = "https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
         check("Linode link is sent to the proxy, same path and query",
@@ -248,14 +259,14 @@ def main(only):
     @scenario
     def two_batches():
         """batches-per-user 2"""
-        r = run("ok", 8202, users=2, seconds=6, settings=("--batches-per-user", "2"))
+        r = run("ok", 8202, users=2, seconds=6, settings=("--upload-batches-per-user", "2"))
         check("24 files and 4 batch rows", (r.state["puts"], count(r.rows, "BATCH")) == (24, (4, 0)),
               (r.state["puts"], r.rows))
 
     @scenario
     def unlimited():
         """batches-per-user 0 repeats until stopped"""
-        r = run("ok", 8203, users=2, seconds=5, settings=("--batches-per-user", "0"))
+        r = run("ok", 8203, users=2, seconds=5, settings=("--upload-batches-per-user", "0"))
         check("more than 2 batches ran", count(r.rows, "BATCH")[0] > 2, r.rows)
 
     @scenario
@@ -279,7 +290,7 @@ def main(only):
     @scenario
     def hang():
         """the proxy never answers: the timeout turns it into a failure"""
-        r = run("hang", 8206, users=1, seconds=5, settings=("--files-per-batch", "3"),
+        r = run("hang", 8206, users=1, seconds=5, settings=("--upload-files-per-batch", "3"),
                 patch={"UPLOAD_TIMEOUT": (2, 2)})
         put_errors = {k: v for k, v in r.errors.items() if k.startswith("PUT ")}
         check("3 uploads reported as failed", count(r.rows, "PUT 2 PUT proxy")[1] == 3, r.rows)
@@ -290,7 +301,7 @@ def main(only):
     @scenario
     def refused():
         """connection refused"""
-        r = run("refuse", 8207, users=1, seconds=7, settings=("--files-per-batch", "3"))
+        r = run("refuse", 8207, users=1, seconds=7, settings=("--upload-files-per-batch", "3"))
         put_errors = {k: v for k, v in r.errors.items() if k.startswith("PUT ")}
         check("one grouped reason, without the URL",
               len(put_errors) == 1 and all("no response: ConnectionError" in k and "X-Amz" not in k
@@ -329,7 +340,7 @@ def main(only):
     @scenario
     def stop():
         """Stop pressed while uploads are running"""
-        r = run("ok", 8212, users=2, seconds=0, settings=("--files-per-batch", "30"),
+        r = run("ok", 8212, users=2, seconds=0, settings=("--upload-files-per-batch", "30"),
                 put_delay=1.5, stop_at=2.2, after_stop=3.0)
         at_stop, later = count(r.at_stop[0], "PUT 2 PUT proxy")[0], count(r.later[0], "PUT 2 PUT proxy")[0]
         check("no upload finishes after Stop", later == at_stop, (at_stop, later))

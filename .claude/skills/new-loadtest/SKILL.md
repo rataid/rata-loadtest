@@ -81,7 +81,7 @@ In the test folder, following `CLAUDE.md` and the reference:
 - `locustfile.py` holds only the flow (user class, tasks, steps in the user's order); its settings, timeouts,
   queries, constants and helpers go in `_<test_name>.py` next to it (folder name in snake_case, e.g.
   `_order_list.py`). Together they have: no host on the user class (the README says what to type in Host), the shared token and
-  GraphQL helpers from `common/` (no token field of its own), its own settings with a short name prefix and with correctly typed defaults, bounded
+  GraphQL helpers from `common/` (no token field of its own), for a Stackboard list page `TableUser` from `common/table.py` (the shared `table-*` fields and paging; the test adds its query, tabs and default search texts), for a presigned file upload `common/upload.py` (the shared `upload-*` fields and `upload_file()`; the test only adds its file type, resource key and defaults), its own other settings with the test prefix, a help text starting with the test name and "optional"/"required" (CLAUDE.md rule 4), and correctly typed defaults, bounded
   work per user, timeouts, grouped failure reasons without URLs, `SETUP` failure for a missing token, `on_stop`
   cleanup, rows named by step, test data labelled with the agreed prefix.
 - `README.md`: same sections as the reference README, filled from the context (cases, settings table, rows,

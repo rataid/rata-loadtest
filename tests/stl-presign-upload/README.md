@@ -25,25 +25,29 @@ The upload always goes through the proxy. If the backend returns a `*.linodeobje
 
 - **Host:** `https://gateway-sandbox-dynamic.rata.id` (type it in; the script has no default host).
 - **Number of users / Ramp up:** see the table below.
-- **Custom parameters:**
+- **Custom parameters:** this test reads only `rata-token` and the `upload-*` fields (help text starts with
+  "Upload tests"; shared with any other upload test, see `common/upload.py`). The form also shows the other tests'
+  fields, which don't affect it.
 
 | Parameter | Value | Meaning |
 |---|---|---|
 | `rata-token` | your token | Bearer token for the GraphQL calls |
-| `file-mb` | see table | Size of each file in MB |
-| `files-per-batch` | 60 | Files in one batch (one Design Export drop) |
-| `batches-per-user` | 1 | Batches each user uploads, then it stays idle. 0 = repeat until stopped |
-| `parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
-| `wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
-| `proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
+| `upload-file-mb` | 0 = 16 MB | Size of each file in MB. Set it per case (see table) |
+| `upload-files-per-batch` | 0 = 60 | Files in one batch (one Design Export drop) |
+| `upload-batches-per-user` | 1 | Batches each user uploads, then it stays idle. 0 = repeat until stopped |
+| `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
+| `upload-wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
+| `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
 
-With `batches-per-user` 1, every user uploads its 60 files once. When the requests per second drop to 0, everyone is done: press **Stop**.
+`0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 16 MB and 60 files.
+
+With `upload-batches-per-user` 1, every user uploads its 60 files once. When the requests per second drop to 0, everyone is done: press **Stop**.
 
 ## Cases
 
 Split as Kin suggested: many users with small files, and large files on their own.
 
-| Case | Users | Ramp up | `file-mb` | Checks | Data uploaded |
+| Case | Users | Ramp up | `upload-file-mb` | Checks | Data uploaded |
 |---|---|---|---|---|---|
 | A. Many users at once | 20 | 2/s | 1 | Proxy and `base` with 20 users together | about 1.2 GB |
 | B. Large files | 1 | 1/s | 16 | 16 MB files pass the proxy; time per file | about 1 GB |
@@ -63,7 +67,7 @@ Write down the start and end time of every case.
 
 - A batch counts as failed when any of its files failed. In the real app such a batch is not handed to Design Export at all, so this row is the one that matters most.
 - Read the rows, not the **Aggregated** line: it also counts the batch rows.
-- If row 2 says `direct to Linode` instead of `proxy`, the `proxy-endpoint` field was empty and the proxy was not tested.
+- If row 2 says `direct to Linode` instead of `proxy`, the `upload-proxy-endpoint` field was empty and the proxy was not tested.
 - Check the **Failures** tab for the reasons, and download the report (Download Data) after each case.
 
 ### Failures and what they mean
@@ -72,7 +76,7 @@ Write down the start and end time of every case.
 |---|---|
 | `token missing` | The token field was empty. Stop, paste a token, start again. |
 | `Unauthorized` on steps 1 or 3 | Token expired or wrong. Get a new one and restart the case. |
-| `status 413` on step 2 | File over the proxy limit (30 MB). Only happens if `file-mb` is above 30. |
+| `status 413` on step 2 | File over the proxy limit (30 MB). Only happens if `upload-file-mb` is above 30. |
 | `status 403: AccessDenied` on step 2 | Storage refused the link: it expired before the upload started (links last 5 minutes), or the proxy changed the request. |
 | `status 502` / `status 504` on step 2 | Proxy overloaded or timed out. This is what the test is looking for: note the case and the user count. |
 | `no response: ReadTimeout …` | No answer for 2 minutes (1 minute for the backend calls). The request hung. |
@@ -112,7 +116,7 @@ Then open `http://localhost:8089`. Add `-Version <x.y.z>` (Windows) or `VERSION=
 same Locust version as the VM.
 
 A local run is only for checking that the token, the settings and the three steps work. Use small values:
-1 user, `file-mb` 1, `files-per-batch` 3. It uploads 3 real test files to sandbox.
+1 user, `upload-file-mb` 1, `upload-files-per-batch` 3. It uploads 3 real test files to sandbox.
 Don't run the real cases from a laptop: the 16 MB uploads would measure your internet, not the server.
 
 ## After the test

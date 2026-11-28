@@ -31,7 +31,7 @@ The four actions are tasks in the class picker (⚙ next to `OrderListUser`). Th
 - **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. Use an account
   that can see every order status (e.g. an admin), otherwise the tabs it can't list fail. Type it into the
   Locust form only; never into chat, files, the Docker command or environment.
-- **Sandbox data:** the console log shows `order-list: the 'all' tab has N orders for this token` on the first
+- **Sandbox data:** the console log shows `OrderListUser: '1 open list (all)' has N rows for this token` on the first
   answer. With only a few orders the per-row cost doesn't show; note N in the report.
 
 ## Start a case in the Locust dashboard
@@ -43,28 +43,29 @@ The four actions are tasks in the class picker (⚙ next to `OrderListUser`). Th
 | Parameter | Default | Meaning |
 |---|---|---|
 | `rata-token` | empty | Bearer token (shared with the other tests) |
-| `orders-rows` | 10 | Rows per page: 5, 10, 20, 50 or 100 (Stackboard default 10) |
-| `orders-actions-per-user` | 20 | Actions per user, then it stays idle. 0 = repeat until stopped |
-| `orders-think-min` / `orders-think-max` | 3 / 10 | Pause between two actions of one user, in seconds (random in between) |
-| `orders-max-pages` | 5 | How deep a user pages before going back to the first page |
-| `orders-search-terms` | `a,an,ri,08` | Comma-separated search texts. Replace with real customer names or order refs from sandbox |
+| `table-rows` | 10 | Rows per page: 5, 10, 20, 50 or 100 (Stackboard default 10) |
+| `table-actions-per-user` | 20 | Actions per user, then it stays idle. 0 = repeat until stopped |
+| `table-think-min` / `table-think-max` | 3 / 10 | Pause between two actions of one user, in seconds (random in between) |
+| `table-max-pages` | 5 | How deep a user pages before going back to the first page |
+| `table-search-terms` | empty = `a,an,ri,08` | Comma-separated search texts. Empty uses this test's defaults (`DEFAULT_SEARCH_TERMS` in `_order_list.py`); type real customer names or order refs from sandbox |
 
-The STL test's fields (`file-mb`, `files-per-batch`, …) also appear on the form; they don't affect this test.
+This test reads only `rata-token` and the `table-*` fields (help text starts with "Table tests"; shared with any
+other table test, see `common/table.py`). The form also shows the other tests' fields, which don't affect it.
 
 With the defaults, one user sends 20 requests over about 2 minutes and then idles. For a steady load over a
-fixed time, set `orders-actions-per-user` to 0 and use **Run time** (Advanced options), e.g. 10 minutes.
+fixed time, set `table-actions-per-user` to 0 and use **Run time** (Advanced options), e.g. 10 minutes.
 
 ## Cases
 
 The number of staff using the order list at the same time is **unknown**: ask the PM, then replace case C.
 
-| Case | Users | Ramp up | `orders-rows` | Checks |
+| Case | Users | Ramp up | `table-rows` | Checks |
 |---|---|---|---|---|
 | A. Baseline | 1 | 1/s | 10 | Normal response time per action, with no other load |
 | B. Big page | 1 | 1/s | 100 | Cost of the largest page size |
 | C. Many users | 5, then 10, then 20 | 1/s | 10 | Where p95 starts to climb. Use the PM's peak as the last step |
 
-For C, use `orders-actions-per-user` 0 and a fixed **Run time** (e.g. 5 minutes per step), so every step has the
+For C, use `table-actions-per-user` 0 and a fixed **Run time** (e.g. 5 minutes per step), so every step has the
 same length. Write down the start and end time of every case.
 
 ## What to read in Locust

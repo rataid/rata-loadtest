@@ -13,7 +13,9 @@ rata-loadtest/
 ├── run-local.ps1/.sh      run a test's dashboard locally in Docker
 ├── tools/
 │   └── dryrun.ps1/.sh     run a test's dry run (fake server, no network)
-├── common/                code shared by every test: the token field, GraphQL and failure helpers
+├── common/                code shared by every test: the token field, GraphQL and failure helpers;
+│                          upload.py for file upload tests (upload-* fields and the presign upload steps);
+│                          table.py for list page tests (table-* fields, paging and search)
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
 ├── .claude/skills/
