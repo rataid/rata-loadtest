@@ -30,8 +30,9 @@ For this test:
 - **User class:** `OrderListUser`.
 - **Token:** from an account that can see every order status (e.g. an admin), otherwise the tabs it can't list
   fail.
-- **Sandbox data:** the console log shows `OrderListUser: '1 open list (all)' has N rows for this token` on the first
-  answer. With only a few orders the per-row cost doesn't show; note N in the report.
+- **Sandbox data:** on the first answer of every run, the dashboard's **Logs** tab shows
+  `OrderListUser: '1 open list (all)' has N rows for this token`. With only a few orders the per-row cost doesn't
+  show; note N in the report.
 
 ## Start a case in the Locust dashboard
 
@@ -41,15 +42,16 @@ For this test:
 | Parameter | Default | Meaning |
 |---|---|---|
 | `table-rows` | 10 | Rows per page: 5, 10, 20, 50 or 100 (Stackboard default 10) |
-| `table-actions-per-user` | 20 | Actions per user, then it stays idle. 0 = repeat until stopped |
+| `table-actions-per-user` | 20 | Actions per user; then it is done. 0 = repeat until stopped |
 | `table-think-min` / `table-think-max` | 3 / 10 | Pause between two actions of one user, in seconds (random in between) |
 | `table-max-pages` | 5 | How deep a user pages before going back to the first page |
 | `table-search-terms` | empty = `a,an,ri,08` | Comma-separated search texts. Empty uses this test's defaults (`DEFAULT_SEARCH_TERMS` in `_config.py`); type real customer names or order refs from sandbox |
 
 The `table-*` fields are shared with any other table test (help text starts with "Table tests", see `common/table.py`).
 
-With the defaults, one user sends 20 requests over about 2 minutes and then idles. For a steady load over a
-fixed time, set `table-actions-per-user` to 0 and use **Run time** (Advanced options), e.g. 10 minutes.
+With the defaults, one user sends 20 requests over about 2 minutes and is then done; when every user is done, the
+run stops by itself. For a steady load over a fixed time, set `table-actions-per-user` to 0 and use **Run time**
+(Advanced options), e.g. 10 minutes.
 
 ## Cases
 
@@ -81,8 +83,7 @@ same length. Write down the start and end time of every case.
 
 | Failure | Cause |
 |---|---|
-| `token missing` | The token field was empty. Stop, paste a token, start again. |
-| `Unauthorized` / a permission message | Token expired, or the account can't list that status. Use a fresh token from an admin account. |
+| `Unauthorized` / a permission message | The token is wrong or expired during the run (Start already refuses an empty or expired one), or the account can't list that status. Use a fresh token from an admin account. |
 | `no filteredOrders in the answer` | The backend answered without data (and without an error message). |
 | `status 502` / `status 504` | Gateway or a service overloaded or timed out. This is what the test is looking for: note the case and user count. |
 | `no response: ReadTimeout …` | No answer for 60 s. The request hung. |
@@ -112,8 +113,9 @@ For the report, set the Grafana time range to the test window and take one scree
 TEST=order-list ./run-local.sh          # macOS / Linux
 ```
 
-Open `http://localhost:8089`, type the Host and your token, then run 1 user with the defaults. It sends 20 read
-requests to sandbox in about 2 minutes. Check every row is green and note N from the log.
+Open `http://localhost:8089`, type the Host, your token and `run-by`, then run 1 user with the defaults. It sends
+20 read requests to sandbox in about 2 minutes and stops by itself. Check every row is green and note N from the
+**Logs** tab.
 
 There is no dry run (`_dryrun_test.py`) for this test: it only reads, so the rules don't require one. Ask if you
 want one added.

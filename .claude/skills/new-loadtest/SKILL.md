@@ -16,14 +16,16 @@ Two ways to start:
 Before writing anything, read:
 - `CLAUDE.md`: the rules. Every generated file must follow them.
 - `common/`: what is already shared, so the new test reuses it instead of copying it:
-  - `auth.py` (the `rata-token` field, `auth_headers()`, `report_missing_token()`), `http.py` (`gql_post()`,
-    `failure_reason()`);
+  - `auth.py` (the `rata-token` field, `auth_headers()`, `report_missing_token()`; Start refuses an empty or
+    expired token), `http.py` (`gql_post()`, `failure_reason()`);
   - `config.py` (`load_config(__file__)` for the test's `_config.py`);
   - `upload.py` + `files.py` (presigned file uploads, the `upload-*` fields, real STL/PDF/PNG/bin files);
   - `table.py` (Stackboard list pages, `TableUser`, the `table-*` fields);
   - `test_data.py` (the dashboard's **Test data** tab: data the test created, listed for a person to delete);
   - `dashboard.py` (shows only the ticked class's fields; Start needs exactly one ticked class);
-  - `run_status.py` (the required `run-by` field, the "Load test running" bar, a confirm before Stop).
+  - `run_status.py` (the required `run-by` field, the "Load test running" bar, a confirm before Stop);
+  - `start_checks.py` (`@start_check`: refuse a Start with a reason, e.g. a value over its limit);
+  - `autostop.py` (the run stops by itself once every user has set `work_done`).
 - The reference test closest to the new one:
   - **writes data / uploads files:** `tests/stl-presign-upload/` (`CONTEXT.md`, `_config.py`, `locustfile.py`,
     `README.md`, `_dryrun_test.py`);
@@ -119,7 +121,8 @@ In `tests/<name>/`, following `CLAUDE.md` and the reference:
 - `FORM_FIELDS`: the field names or prefixes the test reads (e.g. `["upload-"]`, `["table-"]`, `["custfile-"]`);
 - fields of its own (`init_command_line_parser`), only if the shared ones don't cover it: named with the test
   prefix, help text starting with the test name and "optional"/"required", typed defaults (`16.0` for a float),
-  every field with a working default;
+  every field with a working default; and a `@start_check` (`common/start_checks.py`) for a value of its own that
+  can't work or would do harm, so Start refuses it with a reason;
 - a docstring saying what is in it and that the locustfile loads it with `load_config(__file__)`.
 
 **`locustfile.py`**: only the flow, readable top to bottom:
@@ -132,7 +135,9 @@ In `tests/<name>/`, following `CLAUDE.md` and the reference:
   tasks with `show()`, `show_next_page()`, `show_search()`; distinct task names, weights with `@task(n)`;
 - otherwise: `gql_post()` with timeouts, `catch_response=True` and `failure_reason()` for other requests;
 - the token from `common` (`token()`, `auth_headers()`); a missing token reported with `report_missing_token()`;
-- bounded work per user (then idle), rows named by step (`1 …`, `2 …`), no URLs or ids in failure reasons;
+- bounded work per user: when it is done, the user sets `self.work_done = True` and stays idle (`TableUser` does
+  this itself; never `StopUser`, see CLAUDE.md rule 5), so the run stops by itself when every user is done;
+- rows named by step (`1 …`, `2 …`), no URLs or ids in failure reasons;
 - data it creates other than uploads listed on the Test data tab (`common/test_data.py`; add a `record_…`
   function there in the same style as `record_upload` if needed). Never delete it.
 
@@ -151,8 +156,9 @@ In `tests/<name>/`, following `CLAUDE.md` and the reference:
 **`_dryrun_test.py`**: **only when the test writes data or sends large payloads** (CLAUDE.md, "Check before
 anyone runs it"): a fake server for every host the test calls (same `--serve` pattern as the reference), and
 scenarios for: success, each failure type of each step, a hang (timeout), connection refused, missing token, the
-per-user limit, Stop, and that the created data is listed on the Test data tab. For an upload test also check the
-files (kind, size, unique per upload). For a read-only test, skip it and say so in the report; offer to add one if
+per-user limit, the run stopping by itself when every user is done, Stop, and that the created data is listed on
+the Test data tab (also when Stop cuts in right after it was created). For an upload test also check the files
+(kind, size, unique per upload). For a read-only test, skip it and say so in the report; offer to add one if
 the user wants it.
 
 **`CONTEXT.md`** (from step 2) and **`results/.gitkeep`**.
@@ -168,8 +174,10 @@ Windows Git Bash, prefix `docker` commands with `MSYS_NO_PATHCONV=1` so paths ar
 1. If the test has a `_dryrun_test.py`: `.\tools\dryrun.ps1 -Test <name>` or `./tools/dryrun.sh <name>` (runs
    inside the Locust image with no network). Fix the test, not the checks, until all pass. If a check itself is
    wrong, say why before changing it. Also run the other tests' dry runs if you changed anything in `common/`.
-2. **Loads next to the other tests**, as on the VM: `docker run --rm -v "<repo>:/r" -w /r locustio/locust:<VM
-   version> -f tests --list` lists every test's user class, the new one included (no duplicate field error).
+2. **Everything together**: `.\tools\check.ps1` or `./tools/check.sh`. It checks that every test loads next to
+   the others as on the VM (the new one included, no duplicate field error), runs every dry run, and checks the
+   dashboard add-ons and the VM's supervisor. All of it must pass. If you changed anything in `common/`, add a
+   case for it to `tools/check_dashboard.py` (or to a dry run).
 3. **Start form**: start the dashboard as on the VM (`-f tests --class-picker`, e.g. `docker run -d --rm --name
    rata-locust-check -p 18089:8089 -v "<repo>:/r" -w /r locustio/locust:<VM version> -f tests --class-picker`),
    and confirm:
@@ -186,7 +194,7 @@ Tell the user:
 - what the test does, per step, and which code it is based on (repo, branch, files);
 - what one Locust user stands for, and each case with its load and data volume;
 - assumptions made, and answers still missing (with who can answer);
-- the check results (dry run, `--list`, start form);
+- the check results (dry run, `tools/check`, start form);
 - that a person must review the script before it goes to the Locust VM, and what to look at first (data volume,
   hosts it calls, the per-user limit);
 - next steps: local rehearsal (`.\run-local.ps1 -Test <name>` or `TEST=<name> ./run-local.sh`; 1 user, small

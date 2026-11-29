@@ -38,7 +38,8 @@ def failure_reason(res):
 def gql_post(client, name, query, variables, field, headers, timeout):
     """POST a GraphQL operation to /graphql. Returns data[field], or None after recording the failure.
 
-    A 200 with `errors`, or with a missing/null result, counts as a failure.
+    A 200 with `errors`, or with a missing/null result, counts as a failure. An empty result that isn't null (an
+    empty list, false, 0) is an answer and is returned as it is.
     """
     with client.post(
         "/graphql",
@@ -64,7 +65,7 @@ def gql_post(client, name, query, variables, field, headers, timeout):
             res.failure(str(errors[0].get("message"))[:200])
             return None
         value = (body.get("data") or {}).get(field)
-        if not value:
+        if value is None:
             res.failure(f"no {field} in the answer")
             return None
         res.success()

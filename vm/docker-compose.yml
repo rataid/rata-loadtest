@@ -3,7 +3,7 @@
 #
 #   git-sync   pulls master every 60 s into the shared volume (read-only deploy key)
 #   locust     vm/supervisor.py runs Locust with every test and --class-picker, and restarts it
-#              on a new commit when no test is running
+#              on a new commit when no test is running and the last one ended a while ago
 services:
   git-sync:
     image: registry.k8s.io/git-sync/git-sync:v4.4.0
@@ -29,13 +29,22 @@ services:
     environment:
       REPO_DIR: /git/rata-loadtest
       CHECK_SECONDS: "30"
+      # After a test ends, wait this long before restarting for new tests, so its results can still be downloaded.
+      RESTART_GRACE_SECONDS: "1800"
+      # The Test data list (what the tests uploaded, for cleanup) is also kept in this file, so a restart or a
+      # crash doesn't lose it. It is in the image user's home folder, the place that user may write to.
+      RATA_TEST_DATA_FILE: /home/locust/test-data.csv
       PYTHONDONTWRITEBYTECODE: "1"
-      # Keep the dashboard login you use today, e.g. LOCUST_ARGS: "--web-login" or LOCUST_WEB_AUTH
+      # Extra Locust options. The dashboard has no login of its own: keep port 8089 reachable only from the
+      # office network or VPN (a firewall, or a reverse proxy with a password). Don't set LOCUST_WEB_AUTH
+      # (Locust 2.47 refuses to start with it), and --web-login needs login code that this repo doesn't have.
       LOCUST_ARGS: ""
     ports:
       - "8089:8089"
     volumes:
       - repo:/git:ro
+      - locust-home:/home/locust
 
 volumes:
   repo:
+  locust-home:

@@ -16,8 +16,8 @@ STL_MIME_TYPE = "model/stl"
 # the asset rows have this key. Nothing is deleted automatically.
 RESOURCE_KEY = "loadtest_presign|file_asset_id"
 
-# The custom parameters this test reads. With StlPresignUploadUser ticked, the dashboard shows only these (and
-# rata-token); a prefix covers every field starting with it (see common/dashboard.py).
+# The custom parameters this test reads. With StlPresignUploadUser ticked, the dashboard shows only these (plus
+# rata-token and run-by); a prefix covers every field starting with it (see common/dashboard.py).
 FORM_FIELDS = ["upload-"]  # every upload-* field; single fields also work: "upload-file-mb" or "uploadFileMb"
 
 # Used when upload-file-mb / upload-files-per-batch are left at 0: a normal Design Export drop, 25 files of 15 MB

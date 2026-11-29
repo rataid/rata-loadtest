@@ -89,6 +89,8 @@ def serve(port, mode, lifetime, put_delay):
             else:
                 with lock:
                     state["assets"] += 1
+                if mode == "assethang":
+                    time.sleep(20)
                 asset = None if mode == "assetnull" else {"id": "a1", "name": "n", "size": 1}
                 self.send(200, json.dumps({"data": {"createAssetFromKey": asset}}))
 
@@ -145,15 +147,19 @@ def main(only):
     import importlib.util
 
     import gevent
+    from locust import events as shared_events
     from locust.argument_parser import get_parser
     from locust.env import Environment
+    from locust.event import Events
 
     spec = importlib.util.spec_from_file_location("locustfile_under_test", LOCUSTFILE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    from common import short_body, test_data
+    from common import autostop, gql_post, short_body, test_data
+    from common.auth import clean_token, token_expiry
     import common.upload as upload_mod
     from common.upload import upload_settings, upload_target
+    autostop.CHECK_SECONDS = 0.5  # look for "every user is done" more often than in a real run, to keep this short
     failures = []
 
     def check(name, ok, detail=""):
@@ -189,7 +195,14 @@ def main(only):
             for key, value in values.items():
                 args += [key, value]
             opts = get_parser().parse_args(args=args)
-            env = Environment(user_classes=[mod.StlPresignUploadUser], host=base, parsed_options=opts)
+            # Its own events for every run, with the listeners common/ adds to a real run's start and stop (files
+            # built at Start, the run stopping by itself, ...), so a dry run behaves like Start on the dashboard.
+            run_events = Events()
+            for hook in ("test_start", "test_stop"):
+                for listener in getattr(shared_events, hook)._handlers:
+                    getattr(run_events, hook).add_listener(listener)
+            env = Environment(user_classes=[mod.StlPresignUploadUser], host=base, parsed_options=opts,
+                              events=run_events)
             runner = env.create_local_runner()
             saved = {k: getattr(upload_mod, k) for k in (patch or {})}
             for key, value in (patch or {}).items():
@@ -205,6 +218,7 @@ def main(only):
                 result.later = snapshot(env)
             else:
                 gevent.sleep(seconds)
+                result.stopped_by_itself = runner.state == "stopped"
                 runner.stop()
             result.rows, result.errors = snapshot(env)
             result.state = fetch_state(base)
@@ -263,6 +277,52 @@ def main(only):
             upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
         check("typed upload values win; parallel is at least 1",
               (typed.file_mb, typed.files_per_batch, typed.parallel) == (0.5, 4, 1), typed)
+        capped = upload_settings(types.SimpleNamespace(
+            upload_file_mb=1500.0, upload_files_per_batch=4, upload_batches_per_user=1, upload_parallel=300,
+            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
+        check("file size and parallel uploads never go over their limits (100 MB, 10)",
+              (capped.file_mb, capped.parallel) == (100, 10), capped)
+
+        class FakeAnswer:  # what gql_post needs from a Locust response
+            def __init__(self, body):
+                self.status_code, self.text, self.body, self.failed = 200, "", body, None
+
+            def json(self):
+                return self.body
+
+            def failure(self, reason):
+                self.failed = reason
+
+            def success(self):
+                self.failed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        def ask(body):
+            answer = FakeAnswer(body)
+            client = types.SimpleNamespace(post=lambda *_a, **_k: answer)
+            return gql_post(client, "n", "query", {}, "items", {}, 1), answer.failed
+
+        check("an empty list is an answer, not a failure", ask({"data": {"items": []}}) == ([], False))
+        check("a null result is a failure", ask({"data": {"items": None}}) == (None, "no items in the answer"))
+
+        def jwt(claims):  # a token shaped like Stackboard's; made up, signs nothing
+            import base64
+
+            def part(data):
+                return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
+            return f"{part({'alg': 'none'})}.{part(claims)}.sig"
+
+        check("quotes and 'Bearer ' pasted along with a token are dropped",
+              (clean_token(" 'abc' "), clean_token('"Bearer abc"')) == ("abc", "abc"))
+        check("a token's expiry time is read from it; None when it has none",
+              (token_expiry(jwt({"exp": 1900000000})), token_expiry("'" + jwt({"exp": 5}) + "'"),
+               token_expiry(jwt({"sub": 1})), token_expiry("not-a-jwt"), token_expiry("a.b.c"))
+              == (1900000000.0, 5.0, None, None, None))
         t = upload_target
         link = "https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
         check("Linode link is sent to the proxy, same path and query",
@@ -280,8 +340,9 @@ def main(only):
 
     @scenario
     def one_batch():
-        """2 users, 6 files each, 1 batch per user; the test keeps running after they finish"""
+        """2 users, 6 files each, 1 batch per user; the run stops by itself when both are done"""
         r = run("ok", 8201, users=2, seconds=5)
+        check("the run stopped by itself once every user was done", r.stopped_by_itself)
         check("exactly 12 files uploaded", r.state["puts"] == 12, r.state["puts"])
         check("12 upload links, 12 assets", (r.state["presign"], r.state["assets"]) == (12, 12))
         check("12 uploads, 0 failures", count(r.rows, "PUT 2 PUT proxy") == (12, 0), r.rows)
@@ -312,6 +373,7 @@ def main(only):
         """batches-per-user 0 repeats until stopped"""
         r = run("ok", 8203, users=2, seconds=5, settings=("--upload-batches-per-user", "0"))
         check("more than 2 batches ran", count(r.rows, "BATCH")[0] > 2, r.rows)
+        check("a run that repeats doesn't stop by itself", not r.stopped_by_itself)
 
     @scenario
     def linode_link():
@@ -383,6 +445,7 @@ def main(only):
         setup = {k: v for k, v in r.errors.items() if k.startswith("SETUP ")}
         check("shown on the results page, once per user", list(setup.values()) == [2], setup)
         check("no request sent", r.state["gql"] == 0, r.state["gql"])
+        check("the run stopped by itself (nobody has anything to do)", r.stopped_by_itself)
 
     @scenario
     def stop():
@@ -391,6 +454,15 @@ def main(only):
                 put_delay=1.5, stop_at=2.2, after_stop=3.0)
         at_stop, later = count(r.at_stop[0], "PUT 2 PUT proxy")[0], count(r.later[0], "PUT 2 PUT proxy")[0]
         check("no upload finishes after Stop", later == at_stop, (at_stop, later))
+
+    @scenario
+    def stopped_in_step_3():
+        """Stop pressed while files wait for step 3: they are in the bucket, so they must still be listed"""
+        r = run("assethang", 8213, users=1, seconds=0, settings=("--upload-files-per-batch", "3"),
+                stop_at=2.0, after_stop=0.5)
+        check("all 3 uploaded files are listed for cleanup, marked as cut off in step 3",
+              len(r.listed) == 3 and all(not x["asset"] and x["row"] == "unknown (stopped during step 3)"
+                                         and x["key"].startswith("loadtest-presign/") for x in r.listed), r.listed)
 
     for fn in scenarios:
         if only and fn.__name__ not in only:

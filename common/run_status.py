@@ -9,23 +9,30 @@ The VM runs one Locust process that everyone opens, so it shows when someone els
     accident.
 
 It only knows about runs on this Locust process. Load tests from anywhere else (a laptop, another tool) don't show:
-agree on a time slot for those (see the tests' READMEs).
+tell the team before running those (root README, "Run a test on the VM").
 
 The banner reads /run-status every few seconds. Like common/dashboard.py, it is added to Locust's page with a small
 script (Locust's documented `events.init` + `web_ui.app` hooks; Locust's own files are not changed). If the page
 changes in a Locust upgrade, the banner or the Stop check may stop showing; nothing else breaks.
+
+Run time: the banner's "stops at" must stay true. Locust drops its own Run time timer whenever a running test is
+edited (the edit form has no Run time field), and the run would then go on until someone presses Stop. So this module
+keeps the stop time itself and stops the run then, edited or not.
 """
 
-import json
 import logging
 import time
 
-from flask import g, jsonify, request
+import gevent
+from flask import jsonify, request
 from locust import events
-from locust.runners import STATE_RUNNING, STATE_SPAWNING
 from locust.util.timespan import parse_timespan
 
+from common.auth import duration, token_expiry
+from common.start_checks import accepted, is_running, start_check
+
 _run = {}  # the latest run started from the dashboard
+_run_time_timer = {"greenlet": None}
 
 SCRIPT = r"""
 <script>
@@ -94,14 +101,16 @@ def _run_by_field(parser):
                         help="All tests, required: your name, shown to everyone on the dashboard while your test runs")
 
 
-def _is_running(environment):
-    runner = environment.runner
-    return runner is not None and runner.state in (STATE_SPAWNING, STATE_RUNNING)
+@start_check
+def _need_run_by(start):
+    if not start.text("run_by"):
+        return "Fill in run-by (your name), so others can see whose test is running."
+    return None
 
 
 def status(environment):
     """The latest run started from the dashboard, for the banner."""
-    return {**_run, "running": bool(_run) and _is_running(environment)}
+    return {**_run, "running": bool(_run) and is_running(environment)}
 
 
 @events.test_stop.add_listener
@@ -115,22 +124,13 @@ def _add_status(environment, web_ui=None, **_kwargs):
     if web_ui is None:
         return  # headless run: no dashboard
 
-    @web_ui.app.before_request
-    def _need_run_by():
-        if request.endpoint != "locust.swarm":
-            return None
-        g.rata_new_run = not _is_running(environment)  # "Edit running load test" posts here too
-        if g.rata_new_run and not request.form.get("run_by", "").strip():
-            return jsonify({"success": False, "host": environment.host,
-                            "message": "Fill in run-by (your name), so others can see whose test is running."})
-        return None
-
     @web_ui.app.after_request
     def _after(response):
         try:
-            if request.endpoint == "locust.swarm" and getattr(g, "rata_new_run", False):
-                _remember_start(response)
-            elif request.endpoint == "locust.swarm" and _run and request.form.get("user_count"):
+            change = accepted(response)  # "start", "edit", or None (any other request, or a refused Start)
+            if change == "start":
+                _remember_start(environment, response.get_json(silent=True) or {})
+            elif change == "edit" and _run and request.form.get("user_count"):
                 _run["users"] = request.form["user_count"]  # "Edit running load test" changed the users
             elif (request.endpoint == "locust.index" and response.mimetype == "text/html"
                   and not response.direct_passthrough):
@@ -147,15 +147,13 @@ def _add_status(environment, web_ui=None, **_kwargs):
         return jsonify(status(environment))
 
 
-def _remember_start(response):
-    answer = json.loads(response.get_data(as_text=True) or "{}")
-    if not answer.get("success"):
-        return
+def _remember_start(environment, answer):
     form = request.form
     try:
         run_time = parse_timespan(form.get("run_time")) if form.get("run_time") else None
     except ValueError:
         run_time = None
+    started_at = time.time()
     _run.clear()
     _run.update({
         "run_by": form.get("run_by", "").strip()[:60],
@@ -163,7 +161,32 @@ def _remember_start(response):
         "users": form.get("user_count", ""),
         "profile": form.get("profile", "")[:80],
         "run_time": run_time,
-        "started_at": time.time(),
+        "started_at": started_at,
         "ended_at": None,
     })
-    logging.info("Run started by %s: %s, %s users", _run["run_by"], ", ".join(_run["classes"]), _run["users"])
+    # How long the token still works goes to the log (dashboard: Logs tab), never the token itself.
+    expires = token_expiry(form.get("rata_token"))
+    token_note = f"; token valid for another {duration(expires - started_at)}" if expires else ""
+    logging.info("Run started by %s: %s, %s users%s", _run["run_by"], ", ".join(_run["classes"]), _run["users"],
+                 token_note)
+    _keep_run_time(environment, started_at, run_time)
+
+
+def _keep_run_time(environment, started_at, run_time):
+    """Stop this run when its Run time is over, also after "Edit running load test" (see the top of this file).
+
+    It fires a second after Locust's own timer. When that one already stopped the run, or the run ended some other
+    way, there is nothing left to do. A later run is never touched: it has another start time.
+    """
+    if _run_time_timer["greenlet"] is not None:
+        _run_time_timer["greenlet"].kill(block=False)
+        _run_time_timer["greenlet"] = None
+    if not run_time:
+        return
+
+    def stop():
+        if _run.get("started_at") == started_at and is_running(environment):
+            logging.info("Run time (%s) is over: stopping the run", duration(run_time))
+            environment.runner.stop()
+
+    _run_time_timer["greenlet"] = gevent.spawn_later(run_time + 1, stop)

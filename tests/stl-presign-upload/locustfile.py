@@ -7,7 +7,8 @@ For every file it does what Stackboard does (common/upload.py):
   2. PUT the file                (Linode assets proxy -> bucket)
   3. createAssetFromKey          (GraphQL, gateway)
 It uploads 3 files at a time (same as Stackboard). After its drops
-("upload-batches-per-user", default 1) the user stays idle until the test is stopped.
+("upload-batches-per-user", default 1) the user is done and stays idle; when every user is done, the run stops by
+itself (common/autostop.py).
 
 This file is only the flow. The STL specifics are in _config.py; the upload steps and the upload-* form
 fields are shared with other upload tests in common/upload.py; the token field is in common/.
@@ -45,7 +46,8 @@ class StlPresignUploadUser(HttpUser):
         self.auth = auth_headers(self.environment)
         self.ready = bool(token(self.environment))
         if not self.ready:
-            # Shown on the results page (Failures tab). The user then stays idle.
+            # Shown on the results page (Failures tab); the user then has nothing to do. On the dashboard Start
+            # already refuses an empty token, so this is for runs without it (a dry run).
             report_missing_token(self.environment)
 
     def on_stop(self):
@@ -58,7 +60,9 @@ class StlPresignUploadUser(HttpUser):
         """One Design Export drop: all files, 'upload-parallel' at a time, then one batch row."""
         limit = self.upload.batches_per_user
         if not self.ready or (limit and self.batches_done >= limit):
-            # Nothing (more) to do: stay idle until the test is stopped.
+            # Nothing (more) to do: say so and stay idle. When every user is done the run stops by itself
+            # (common/autostop.py). Don't end the user here: Locust would start a replacement that uploads again.
+            self.work_done = True
             gevent.sleep(config.IDLE_SECONDS)
             return
 

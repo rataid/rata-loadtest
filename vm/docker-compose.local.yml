@@ -5,7 +5,8 @@
 #   docker compose -f vm/docker-compose.local.yml logs -f
 #   docker compose -f vm/docker-compose.local.yml down -v      stop and remove
 #
-# Commit to master locally and the dashboard picks it up within ~15 s (nothing is pushed).
+# Commit to master locally and the dashboard picks it up within ~15 s (nothing is pushed), or 30 s after the
+# last test ended (on the VM that wait is 30 minutes).
 services:
   git-sync:
     image: registry.k8s.io/git-sync/git-sync:v4.4.0
@@ -27,11 +28,15 @@ services:
     environment:
       REPO_DIR: /git/rata-loadtest
       CHECK_SECONDS: "5"
+      RESTART_GRACE_SECONDS: "30"
+      RATA_TEST_DATA_FILE: /home/locust/test-data.csv
       PYTHONDONTWRITEBYTECODE: "1"
     ports:
       - "8090:8089"
     volumes:
       - repo:/git:ro
+      - locust-home:/home/locust
 
 volumes:
   repo:
+  locust-home:

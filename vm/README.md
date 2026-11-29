@@ -1,8 +1,8 @@
 # Locust VM setup (one time)
 
 After this setup the Locust dashboard always has the latest tests from this repo's `master` branch. A new or
-changed test appears in the dashboard a minute or two after it's merged. Nobody has to copy files or restart
-Locust.
+changed test appears in the dashboard a minute or two after it's merged (later when a test is running or has just
+ended, see below). Nobody has to copy files or restart Locust.
 
 ## How it works
 
@@ -12,10 +12,15 @@ Locust.
 | `locust` | `locustio/locust:2.47.0` | runs [`supervisor.py`](supervisor.py), which starts Locust with every test under `tests/` and `--class-picker` |
 
 On a new commit the supervisor:
-1. checks the new tests load (`locust --list`). If they don't, it keeps the current version running and logs the
-   error;
+1. checks once that the new tests load (`locust --list`). If they don't, it keeps the current version running and
+   logs the error;
 2. waits until no test is running (0 users), so a live load test is never cut off;
-3. restarts Locust on the new commit. The dashboard is down for a few seconds.
+3. waits until 30 minutes after the last test ended (`RESTART_GRACE_SECONDS`). A test's results and the "Last run"
+   bar live in Locust's memory, and a restart right after a test would wipe them before the tester downloads the
+   report. The log says when it will restart;
+4. restarts Locust on the new commit. The dashboard is down for a few seconds.
+
+If Locust exits by itself, the supervisor starts it again, on the newest commit that loads.
 
 In the dashboard, each test is one entry in **User classes**: tick the one to run.
 
@@ -35,9 +40,14 @@ On the VM, in a new folder (e.g. `~/rata-loadtest-vm`):
    Add deploy key**, with **Allow write access** left off.
 
 2. **Compose file:** copy [`docker-compose.yml`](docker-compose.yml) into the folder, next to `secrets/`.
-   - Dashboard login: put the settings you use today under `locust.environment`
-     (`LOCUST_ARGS: "--web-login"` or `LOCUST_WEB_AUTH`, `LOCUST_*` variables are passed on).
+   - Access: the dashboard has no login of its own. Anyone who can open it can start a test against any host
+     and download the Test data list, so keep port `8089` reachable only from the office network or VPN (a
+     firewall rule, or a reverse proxy with a password in front). Locust's old `--web-auth` / `LOCUST_WEB_AUTH`
+     no longer exists (Locust 2.47 refuses to start with it), and `--web-login` needs login code that this repo
+     doesn't have.
    - Port: it publishes `8089`. Stop the current Locust container first, or change the port.
+   - Test data list: kept in `/home/locust/test-data.csv` on the `locust-home` volume (`RATA_TEST_DATA_FILE`), so
+     it is still there after a restart.
    - Locust version: `locustio/locust:2.47.0` is the version the tests are checked with. Tell the team before
      changing it.
 
@@ -47,7 +57,8 @@ On the VM, in a new folder (e.g. `~/rata-loadtest-vm`):
    docker compose logs -f
    ```
    Expect `updated successfully` from git-sync, then `[supervisor] starting Locust on <commit>` and
-   `Starting web interface`. The dashboard should list `StlPresignUploadUser` under **User classes**.
+   `Starting web interface`. The dashboard should list every test's user class (e.g. `StlPresignUploadUser`,
+   `OrderListUser`) under **User classes**.
 
 ## Try it locally first
 
@@ -64,13 +75,20 @@ docker compose -f vm/docker-compose.local.yml down -v
 |---|---|
 | New or changed test merged to `master` | nothing |
 | A merged test doesn't load | nothing on the VM: the old version keeps running; the log shows `don't load` with the error, and the team fixes the test |
-| `vm/supervisor.py` changed | `docker compose restart locust` (the supervisor itself only reloads on restart) |
-| Upgrade Locust | change the `locust` image tag, `docker compose up -d`, then open the start form once: tick a single test and check that only its custom parameters show. That filter (`common/dashboard.py`) depends on the dashboard's page; if a new Locust changes it, every field shows again (nothing breaks) until it's updated |
-| Stop it | `docker compose down` |
+| `vm/supervisor.py` changed | `docker compose restart locust` (the supervisor itself only reloads on restart). Until then the old supervisor keeps working with the new tests |
+| `vm/docker-compose.yml` changed | copy it to the VM again (keep your own port and access settings), then `docker compose up -d` |
+| New tests are needed right now, but a test ended less than 30 minutes ago | ask the tester whether the results are downloaded, then `docker compose restart locust` |
+| Upgrade Locust | in the repo: change the `locust` image tag in both compose files, run `tools/check` (it uses that tag) and merge. On the VM: the same tag, `docker compose up -d`, then open the start form once: tick a single test and check that only its custom parameters show, and that the bar at the top appears when a test runs. Those (`common/dashboard.py`, `common/run_status.py`) depend on the dashboard's page; if a new Locust changes it, every field shows again and the bar is missing (nothing else breaks) until they're updated |
+| Start a new Test data list | when everything on it has been cleaned up: `docker compose exec locust rm /home/locust/test-data.csv`, then `docker compose restart locust` |
+| Stop it | `docker compose down` (`down -v` also removes the Test data list) |
 
-The dashboard's **Test data** tab and CSV (what the tests uploaded, for cleanup) are kept in memory: after a restart
-they start empty. Testers download the CSV after each run. The same goes for the top bar's "Last run" (who ran what);
-a running test is never cut off by a restart (see above), so the "Load test running" bar is always right.
+What survives a restart: the **Test data** list (what the tests uploaded, for cleanup) is kept in the file above.
+The results and the top bar's "Last run" (who ran what) are in memory only, which is why the supervisor waits after
+a test. A running test is never cut off by a restart, so the "Load test running" bar is always right.
+
+**Updating a VM that was set up before these changes** (the wait after a test, the Test data file): copy the new
+`docker-compose.yml`, then `docker compose up -d` while no test is running. Until then everything keeps working as
+before, without those two.
 
 Don't put tokens in the compose file or the environment: values given at startup can be read in the dashboard
 page source. Testers type their token into the start form for each run.

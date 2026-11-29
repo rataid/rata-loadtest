@@ -75,5 +75,4 @@ estimates. Check what a number counts (per action, or summed per customer/order?
 ## 7. People
 
 - **Runs the Locust VM:** SRE
-- **Time slot agreed with:** <names>
 - **Reviewer of the generated script:** <name>

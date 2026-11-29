@@ -3,8 +3,8 @@
 # (macOS / Linux; Windows: tools/dryrun.ps1).
 # The dry run talks only to a fake server on 127.0.0.1 inside the container: nothing reaches sandbox.
 #
-#   ./tools/dryrun.sh stl-presign-upload
-#   VERSION=2.47.0 ./tools/dryrun.sh stl-presign-upload        same Locust version as the VM
+#   ./tools/dryrun.sh stl-presign-upload                       with the VM's Locust version
+#   VERSION=2.48.0 ./tools/dryrun.sh stl-presign-upload        another Locust version
 #   ./tools/dryrun.sh stl-presign-upload stop hang             only some scenarios
 set -euo pipefail
 
@@ -15,7 +15,9 @@ fi
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 test_name="$1"; shift
-version="${VERSION:-latest}"
+# The Locust version the VM runs: the image tag in vm/docker-compose.yml.
+vm_version="$(sed -n 's/^ *image: locustio\/locust:\([^ ]*\).*/\1/p' "$repo_dir/vm/docker-compose.yml" | head -n 1 | tr -d '\r')"
+version="${VERSION:-${vm_version:-latest}}"
 test_dir="$repo_dir/tests/$test_name"
 
 if [ ! -f "$test_dir/_dryrun_test.py" ]; then

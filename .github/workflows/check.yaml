@@ -1,0 +1,25 @@
+name: Check
+
+# Runs every check of this repo (tools/check.sh): all tests load together, every dry run, the dashboard
+# add-ons and the VM supervisor. Everything runs inside the Locust image with networking off, so nothing
+# can reach sandbox. Note: the Locust VM pulls master by itself; this check doesn't hold a push back.
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Tests load, dry runs, dashboard, VM supervisor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run every check
+        run: bash tools/check.sh

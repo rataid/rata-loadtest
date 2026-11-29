@@ -1,0 +1,176 @@
+"""
+Check of what common/ adds to the Locust dashboard, against a real Locust on 127.0.0.1 and a fake target.
+Nothing is sent to sandbox or any real service.
+
+It presses Start, Update and Stop the way the dashboard's forms do (the same form fields) and reads what the
+dashboard shows:
+  - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload limits;
+  - the "Load test running" status: who, what, and that a refused Start doesn't change it;
+  - a run stopping by itself when its users are done, and at its Run time even after it was edited;
+  - the Test data tab and CSVs, also after a Locust restart (the file from RATA_TEST_DATA_FILE);
+  - the order list's row count in the log, once per run.
+The scripts added to the page run in a browser, so they aren't covered here: after a Locust upgrade, open the
+start form once (vm/README.md).
+
+Run it with tools/check.ps1 or tools/check.sh (inside the Locust image, with the other checks), or directly:
+    python tools/check_dashboard.py
+"""
+
+import os
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _check_helpers import Checks, fake_token, start_fake_target, start_locust, wait_for  # noqa: E402
+
+TARGET_PORT, WEB_PORT = 18200, 18201
+TARGET = f"http://127.0.0.1:{TARGET_PORT}"
+STL, ORDERS = "StlPresignUploadUser", "OrderListUser"
+
+
+def main():
+    c = Checks()
+    seen = start_fake_target(TARGET_PORT)
+    data_file = os.path.join(tempfile.mkdtemp(prefix="rata-check-data-"), "test-data.csv")
+    env = {"RATA_TEST_DATA_FILE": data_file, "PYTHONDONTWRITEBYTECODE": "1"}
+    token = fake_token(2 * 3600)
+
+    def form(**fields):
+        """A Start form filled in right; `fields` change or add to it."""
+        return {"user_count": 1, "spawn_rate": 1, "host": TARGET, "rata_token": token, "run_by": "check", **fields}
+
+    def upload_form(files, **fields):
+        return form(**{"user_classes": STL, "upload_file_mb": "0.2", "upload_files_per_batch": str(files),
+                       "upload_proxy_endpoint": TARGET, **fields})
+
+    def csv_lines(dashboard, query=""):
+        return dashboard.get("/test-data/csv" + query)[1].strip().splitlines()
+
+    locust, dash = start_locust(WEB_PORT, ["-f", "tests", "--class-picker"], env)
+    try:
+        c.section("the page")
+        status, page = dash.get("/")
+        c.check("the dashboard loads, with the field filter and the run status scripts",
+                status == 200 and "rata-run-status" in page and f'"{ORDERS}": ["table_"]' in page
+                and f'"{STL}": ["upload_"]' in page)
+        c.check("rata-token and run-by are the shared fields", 'var COMMON = ["rata_token", "run_by"];' in page)
+        c.check("both test data downloads are offered",
+                "./test-data/csv?run=latest" in page and '"./test-data/csv"' in page)
+
+        c.section("Start is refused, with the reason")
+
+        def refused(name, expected, fields):
+            answer = dash.swarm(fields)
+            c.check(name, answer.get("success") is False and expected in answer.get("message", ""), answer)
+
+        refused("no user class ticked", "Tick exactly one user class", form())
+        refused("two user classes ticked", f"(ticked: {ORDERS}, {STL})", form(user_classes=[ORDERS, STL]))
+        refused("rata-token empty", "Paste your token into rata-token", form(user_classes=ORDERS, rata_token=""))
+        refused("an expired token", "expired 1 h ago", form(user_classes=ORDERS, rata_token=fake_token(-3600)))
+        refused("a token that expires before the Run time is over", "before the Run time (30m) is over",
+                form(user_classes=ORDERS, rata_token=fake_token(300), run_time="30m"))
+        refused("run-by empty", "Fill in run-by", form(user_classes=ORDERS, run_by=" "))
+        refused("upload-file-mb over the limit", "upload-file-mb is 1500: the most is 100",
+                upload_form(2, upload_file_mb="1500"))
+        refused("upload-parallel over the limit", "upload-parallel is 300: the most is 10",
+                upload_form(2, upload_parallel="300"))
+        c.check("a refused Start leaves no run behind", dash.status() == {"running": False}, dash.status())
+
+        c.section("an upload run")
+        # The token is pasted with the quotes the browser console prints around it.
+        answer = dash.swarm(upload_form(2, rata_token=f"'{token}'", run_time="60s", profile="check"))
+        c.check("Start is accepted", answer.get("success") is True, answer)
+        status = wait_for(lambda: dash.running() and dash.status(), 15) or {}
+        c.check("the status shows who runs what, and until when",
+                (status.get("run_by"), status.get("classes"), status.get("users"), status.get("run_time"),
+                 status.get("profile")) == ("check", [STL], "1", 60, "check"), status)
+        c.check("the run stops by itself when its user is done", wait_for(lambda: not dash.running(), 40))
+        c.check("... and the status has the end time", bool(dash.status().get("ended_at")), dash.status())
+        stats = dash.json("/stats/requests")
+        rows = {row["name"]: (row["num_requests"], row["num_failures"]) for row in stats["stats"]}
+        c.check("2 files uploaded in 1 batch, no failures",
+                (rows.get("2 PUT proxy (0.2 MB)"), rows.get("batch of 2 files")) == ((2, 0), (1, 0)), rows)
+        listed = stats["extended_stats"][0]["data"]
+        c.check("the Test data tab lists both files with their asset",
+                len(listed) == 2 and all(row["row"] == "created" and row["asset"] for row in listed), listed)
+        c.check("both CSV downloads have the 2 files",
+                len(csv_lines(dash)) == 3 and csv_lines(dash) == csv_lines(dash, "?run=latest"), csv_lines(dash))
+        c.check("the token went out without the quotes",
+                bool(seen["auth"]) and set(seen["auth"]) == {f"Bearer {token}"}, set(seen["auth"]))
+        logs = dash.logs()
+        c.check("the log says who started it and how long the token still works",
+                f"Run started by check: {STL}, 1 users; token valid for another 1 h 59 min" in logs, logs[-600:])
+        c.check("the log says why the run ended", "Every user has finished its work: stopping the run" in logs)
+
+        c.section("a refused Start after a run")
+        refused("two user classes ticked, 99 users", "Tick exactly one user class",
+                form(user_classes=[ORDERS, STL], user_count=99))
+        c.check("the last run's status is unchanged (1 user)", dash.status().get("users") == "1", dash.status())
+
+        c.section("the order list, twice")
+        for attempt in (1, 2):
+            # upload-file-mb is a hidden field here (still sent): its limit is for upload tests only.
+            answer = dash.swarm(form(user_classes=ORDERS, table_actions_per_user="3", table_think_min="0.1",
+                                     table_think_max="0.2", upload_file_mb="1500"))
+            started = answer.get("success") is True and wait_for(dash.running, 15)
+            c.check(f"run {attempt} starts, and stops by itself after its 3 actions",
+                    bool(started) and bool(wait_for(lambda: not dash.running(), 40)), answer)
+        c.check("each run logged how many rows the token sees",
+                dash.logs().count(f"{ORDERS}: '1 open list (all)' has 7 rows for this token") == 2, dash.logs()[-800:])
+        c.check("the latest test data is still the upload run's", len(csv_lines(dash, "?run=latest")) == 3)
+
+        c.section("Run time, with an edit in between")
+        answer = dash.swarm(form(user_classes=ORDERS, table_actions_per_user="0", table_think_min="0.2",
+                                 table_think_max="0.3", run_time="8s"))
+        started_at = time.time()
+        c.check("a run that repeats until stopped starts", answer.get("success") is True and wait_for(dash.running, 10),
+                answer)
+        time.sleep(3)
+        # What "Edit running load test" sends: users, ramp up and the custom parameters. No Run time, no classes.
+        answer = dash.swarm({"user_count": 2, "spawn_rate": 1, "rata_token": token, "run_by": "check",
+                             "table_actions_per_user": "0", "table_think_min": "0.2", "table_think_max": "0.3"})
+        status = dash.status()
+        c.check("the edit is accepted, and the status shows 2 users and the same Run time",
+                answer.get("success") is True and (status.get("users"), status.get("run_time")) == ("2", 8), status)
+        stopped = wait_for(lambda: not dash.running(), 20)
+        took = time.time() - started_at
+        c.check("the edited run still stops at its Run time", bool(stopped) and 7.5 <= took <= 15, f"{took:.1f} s")
+        c.check("the log says so", "Run time (8 s) is over: stopping the run" in dash.logs())
+    finally:
+        locust.stop()
+
+    c.section("after a Locust restart")
+    locust, dash = start_locust(WEB_PORT, ["-f", "tests", "--class-picker"], env)
+    try:
+        listed = dash.json("/stats/requests")["extended_stats"][0]["data"]
+        c.check("the Test data tab still lists the 2 files", len(listed) == 2, listed)
+        c.check("the CSV still has them", len(csv_lines(dash)) == 3, csv_lines(dash))
+        answer = dash.swarm(upload_form(1))
+        c.check("a new upload run starts and stops by itself",
+                answer.get("success") is True and wait_for(dash.running, 15)
+                and bool(wait_for(lambda: not dash.running(), 40)), answer)
+        c.check("all runs: 3 files; latest run: 1 file",
+                (len(csv_lines(dash)), len(csv_lines(dash, "?run=latest"))) == (4, 2),
+                (csv_lines(dash), csv_lines(dash, "?run=latest")))
+    finally:
+        locust.stop()
+
+    c.section("one test loaded, without the class picker (run-local)")
+    locust, dash = start_locust(WEB_PORT, ["-f", "tests/order-list/locustfile.py"], {"PYTHONDONTWRITEBYTECODE": "1"})
+    try:
+        answer = dash.swarm(form(run_by=""))
+        c.check("no class needs ticking, but run-by is still asked for",
+                answer.get("success") is False and "Fill in run-by" in answer.get("message", ""), answer)
+        answer = dash.swarm(form(table_actions_per_user="0"))
+        c.check("Start is accepted", answer.get("success") is True and wait_for(dash.running, 10), answer)
+        dash.press_stop()
+        c.check("Stop stops it", wait_for(lambda: not dash.running(), 15))
+    finally:
+        locust.stop()
+
+    return c.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

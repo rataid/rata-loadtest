@@ -34,7 +34,9 @@ Collect these facts (the context form asks for them); most can't be read from th
    value to type in the test's README (e.g. `https://gateway-sandbox-dynamic.rata.id`).
 3. **Token in the form only.** Use the shared `--rata-token` field from `common/` (`from common import
    auth_headers, token, report_missing_token`); don't add a token field of your own. It is `is_secret`, has no
-   default, and is never set through an env var or the Docker command.
+   default, and is never set through an env var or the Docker command. On the dashboard, Start refuses an empty or
+   expired token (`common/auth.py`); still call `report_missing_token` when `token()` is empty, for runs without
+   the dashboard (a dry run).
 4. **Settings as custom parameters** (`include_in_web_ui` is the default for parser arguments added in
    `init_command_line_parser`). Write number defaults with the right type: a float setting needs a float default
    (`16.0`), otherwise the dashboard refuses decimals.
@@ -61,7 +63,15 @@ Collect these facts (the context form asks for them); most can't be read from th
      (`table-`, `table-rows`, `tableRows` as in the page's HTML). The dashboard then shows only those
      fields, plus `rata-token` and `run-by` on top, when the class is ticked (`common/dashboard.py`). A field no test lists
      always shows.
-5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch) and then stays idle. Never loop
+   - **Refuse a Start that can't work.** When a value can't work or would do harm (over a limit, a missing
+     choice), refuse the Start with a reason instead of failing during the run: add a check with `@start_check`
+     (`common/start_checks.py`) in the shared module the field belongs to, or in the test's `_config.py` for a
+     field of its own. The form shows the reason. Don't add a `before_request` of your own. Today: exactly one
+     user class, `run-by`, the token, `upload-file-mb` at most 100 and `upload-parallel` at most 10.
+5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch), then sets `self.work_done = True`
+   and stays idle (`TableUser` does that in `has_work()`). When every user is done, the run stops by itself
+   (`common/autostop.py`). Don't end a finished user (`StopUser`): while ramping up and on every edit, Locust
+   starts users until as many are alive as were asked for, so a replacement would do the work again. Never loop
    forever by default: a 10-minute run with an endless loop created many times the planned data in the reference
    test. Make repeating an explicit option.
 6. **Timeouts on every request** (connect and read). A hung request must become a failure, not wait forever.
@@ -78,7 +88,9 @@ Collect these facts (the context form asks for them); most can't be read from th
 12. **Test data is labelled** with its own resource key / name prefix so it can be found and deleted. Tests never
     delete it themselves: they list it for a person to review and delete. Uploads are listed automatically
     (`common/upload.py` → `common/test_data.py`: the dashboard's **Test data** tab and CSV, with each file's asset id
-    and storage key). A test that creates other data adds its own rows the same way.
+    and storage key). A test that creates other data adds its own rows the same way. List a thing from the moment
+    it exists on the target, also when the run is stopped right after (a `finally` around the next step, as
+    `upload_file` does).
 13. **Send credentials only where needed:** the token goes to the gateway, never to storage or a proxy.
 14. **Works next to the other tests.** The VM loads every test at once (`locust -f tests/ --class-picker`, see
     `vm/README.md`), so:
@@ -117,15 +129,17 @@ Copy the structure of `tests/stl-presign-upload/README.md`:
      payloads: a mistake there leaves data behind or overloads a service. Add a `_dryrun_test.py` (copy the
      reference's `--serve` pattern) covering success, each failure type, timeouts, a missing token, Stop, and that
      the per-user limit holds.
-   - **Optional** for read-only tests (only GET or read queries): steps 2 and 3 below are enough.
+   - **Optional** for read-only tests (only GET or read queries): steps 2 to 4 below are enough.
 
    Run it with `.\tools\dryrun.ps1 -Test <name>` (Windows) or `./tools/dryrun.sh <name>` (macOS/Linux): it runs
    inside the Locust image with networking off.
-2. **Load it in the same Locust version as the VM** (`.\run-local.ps1 -Version <x.y.z>` on Windows,
-   `VERSION=<x.y.z> ./run-local.sh` on macOS/Linux) and check every setting
-   appears on the start form. Also check it loads together with the other tests, as on the VM:
-   `docker run --rm -v "<repo>:/r" -w /r locustio/locust:<x.y.z> -f tests --list` must list every test's user
-   class.
-3. **Rehearse locally** against sandbox with 1 user and small values.
-4. **Review:** someone other than the author checks how much data the test creates and how hard it hits each
+2. **Run every check** with `.\tools\check.ps1` (Windows) or `./tools/check.sh` (macOS/Linux), before every
+   push: `master` goes live on the VM by itself. It checks that all tests load together as on the VM, runs every
+   dry run, and checks what `common/` adds to the dashboard (`tools/check_dashboard.py`) and the VM's supervisor
+   (`tools/check_vm.py`), all with networking off. A change in `common/` or `vm/` comes with a case for it in
+   those checks (or in a dry run).
+3. **Open the start form** (`.\run-local.ps1 -Test <name>` on Windows, `TEST=<name> ./run-local.sh` on
+   macOS/Linux; both use the VM's Locust version) and check every setting appears.
+4. **Rehearse locally** against sandbox with 1 user and small values.
+5. **Review:** someone other than the author checks how much data the test creates and how hard it hits each
    service.

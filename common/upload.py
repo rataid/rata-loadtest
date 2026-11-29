@@ -5,10 +5,10 @@ Import it from an upload test (`from common.upload import ...`). Importing it ad
 to the form once, however many upload tests import it. common/__init__.py doesn't import it, so the fields only
 appear when an upload test is loaded.
 
-  --upload-file-mb            size of each file in MB              0 = the test's default
+  --upload-file-mb            size of each file in MB              0 = the test's default; at most 100
   --upload-files-per-batch    files in one drop                    0 = the test's default
-  --upload-batches-per-user   drops per user, then idle            0 = repeat until stopped
-  --upload-parallel           files at the same time per user
+  --upload-batches-per-user   drops per user, then it is done      0 = repeat until stopped
+  --upload-parallel           files at the same time per user      at most 10
   --upload-wait-seconds       pause between two drops of one user
   --upload-proxy-endpoint     Linode assets proxy
 
@@ -27,10 +27,17 @@ from locust import events
 
 from common import files, test_data
 from common.http import failure_reason, gql_post
+from common.start_checks import start_check
 
 # (connect, no progress) in seconds. Without these a hung request waits forever and is never counted as a failure.
 GRAPHQL_TIMEOUT = (10, 60)
 UPLOAD_TIMEOUT = (10, 120)
+
+# The most the size fields take. Every upload in flight holds its file in memory on the Locust VM (and building a
+# file needs about 5 times its size for a moment), so a typo like 1500 for 15 could use up the VM's memory and take
+# the shared dashboard down. A bigger file couldn't pass anyway: Cloudflare rejects requests over 100 MB.
+MAX_FILE_MB = 100
+MAX_PARALLEL = 10
 
 PRESIGN_MUTATION = """
 mutation GeneratePresignedUploadUrl($input: GeneratePresignedUploadUrlInput!) {
@@ -50,13 +57,15 @@ def _upload_fields(parser):
     # Number defaults are written as floats where decimals make sense: the dashboard converts what you type with the
     # type of the default, so 0 would refuse "0.5".
     parser.add_argument("--upload-file-mb", type=float, default=0.0,
-                        help="Upload tests, optional: size of each file in MB (0 = the test's default, see its README)")
+                        help="Upload tests, optional: size of each file in MB (0 = the test's default, see its README; at most "
+                             f"{MAX_FILE_MB})")
     parser.add_argument("--upload-files-per-batch", type=int, default=0,
                         help="Upload tests, optional: files in one drop (0 = the test's default, see its README)")
     parser.add_argument("--upload-batches-per-user", type=int, default=1,
-                        help="Upload tests, optional: drops each user uploads, then it stays idle (0 = repeat until stopped)")
+                        help="Upload tests, optional: drops each user uploads; then it is done (0 = repeat until stopped)")
     parser.add_argument("--upload-parallel", type=int, default=3,
-                        help="Upload tests, optional: files uploaded at the same time per user (Stackboard uses 3)")
+                        help="Upload tests, optional: files uploaded at the same time per user (Stackboard uses 3; at most "
+                             f"{MAX_PARALLEL})")
     parser.add_argument("--upload-wait-seconds", type=float, default=10.0,
                         help="Upload tests, optional: pause between two drops of the same user, in seconds")
     parser.add_argument("--upload-proxy-endpoint", type=str, default="https://proxy-sandbox-dynamic.rata.id",
@@ -64,13 +73,32 @@ def _upload_fields(parser):
                              "here, like the frontend does")
 
 
+@start_check
+def _upload_limits(start):
+    """Start refuses an upload test whose file size or parallel uploads are over the limits above."""
+    if not any(getattr(user_class, "file_kind", None) for user_class in start.user_classes):
+        return None  # no upload test in this run (its hidden fields are still sent, but nothing reads them)
+    size, parallel = start.number("upload_file_mb"), start.number("upload_parallel")
+    if size is not None and size > MAX_FILE_MB:
+        return (f"upload-file-mb is {size:g}: the most is {MAX_FILE_MB}. Cloudflare rejects bigger requests (the "
+                "sandbox proxy already refuses over 30 MB), and files that big could use up the Locust VM's memory.")
+    if parallel is not None and parallel > MAX_PARALLEL:
+        return (f"upload-parallel is {parallel:g}: the most is {MAX_PARALLEL} (Stackboard uploads 3 at a time). "
+                "Every upload in flight holds its file in memory on the Locust VM.")
+    return None
+
+
 def upload_settings(opts, default_file_mb, default_files_per_batch):
-    """The upload fields for one test, with 0 replaced by that test's defaults."""
+    """The upload fields for one test, with 0 replaced by that test's defaults.
+
+    The size and parallel limits are applied here too, for the runs Start doesn't check (an edited run, a headless
+    run).
+    """
     return SimpleNamespace(
-        file_mb=opts.upload_file_mb if opts.upload_file_mb > 0 else default_file_mb,
+        file_mb=min(opts.upload_file_mb if opts.upload_file_mb > 0 else default_file_mb, MAX_FILE_MB),
         files_per_batch=opts.upload_files_per_batch if opts.upload_files_per_batch > 0 else default_files_per_batch,
         batches_per_user=opts.upload_batches_per_user,
-        parallel=max(1, opts.upload_parallel),
+        parallel=max(1, min(opts.upload_parallel, MAX_PARALLEL)),
         wait_seconds=opts.upload_wait_seconds,
         proxy_endpoint=opts.upload_proxy_endpoint,
     )
@@ -111,13 +139,19 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
         res.success()
 
     # 3. Tell the backend the file is there, so it records the asset.
-    asset = gql_post(
-        client, "3 createAssetFromKey", CREATE_ASSET_MUTATION,
-        {"input": {"key": presigned["key"], "resourceKey": resource_key}},
-        "createAssetFromKey", auth, GRAPHQL_TIMEOUT,
-    )
-    # The file is in storage now, with or without its asset row: list it for cleanup.
-    test_data.record_upload(test, resource_key, presigned["key"], len(body), (asset or {}).get("id"))
+    #    The file is in storage from here on, with or without its asset row, so it is listed for cleanup whatever
+    #    happens next: also when Stop cuts this step off (the `finally` runs then too, with answered = False).
+    asset, answered = None, False
+    try:
+        asset = gql_post(
+            client, "3 createAssetFromKey", CREATE_ASSET_MUTATION,
+            {"input": {"key": presigned["key"], "resourceKey": resource_key}},
+            "createAssetFromKey", auth, GRAPHQL_TIMEOUT,
+        )
+        answered = True
+    finally:
+        test_data.record_upload(test, resource_key, presigned["key"], len(body), (asset or {}).get("id"),
+                                answered=answered)
     return bool(asset)
 
 

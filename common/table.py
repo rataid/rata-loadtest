@@ -10,7 +10,7 @@ once, however many table tests import it. common/__init__.py doesn't import it, 
 table test is loaded.
 
   --table-rows              rows per page
-  --table-actions-per-user  actions per user, then idle          0 = repeat until stopped
+  --table-actions-per-user  actions per user, then it is done    0 = repeat until stopped
   --table-think-min / -max  pause between two actions, seconds
   --table-max-pages         how deep a user pages before going back to page 1
   --table-search-terms      search texts                         empty = the test's own
@@ -33,13 +33,18 @@ logger = logging.getLogger(__name__)
 _totals_logged = set()
 
 
+@events.test_start.add_listener
+def _new_run(**_kwargs):
+    _totals_logged.clear()  # each run logs its tests' row counts again (another token may see other rows)
+
+
 @events.init_command_line_parser.add_listener
 def _table_fields(parser):
     # choices: the dashboard shows a dropdown with Stackboard's page sizes.
     parser.add_argument("--table-rows", type=int, default=10, choices=[5, 10, 20, 50, 100],
                         help="Table tests, optional: rows per page (Stackboard default 10)")
     parser.add_argument("--table-actions-per-user", type=int, default=20,
-                        help="Table tests, optional: actions each user does, then it stays idle (0 = repeat until stopped)")
+                        help="Table tests, optional: actions each user does; then it is done (0 = repeat until stopped)")
     # Float defaults on purpose: the dashboard converts what you type with the type of the default.
     parser.add_argument("--table-think-min", type=float, default=3.0,
                         help="Table tests, optional: shortest pause between two actions of one user, in seconds")
@@ -88,16 +93,22 @@ class TableUser(HttpUser):
         self.end_cursor = None
         self.has_next = False
         if not self.ready:
-            # Shown on the results page (Failures tab). The user then stays idle.
+            # Shown on the results page (Failures tab); the user then has nothing to do. On the dashboard Start
+            # already refuses an empty token, so this is for runs without it.
             report_missing_token(self.environment)
 
     # ------------------------------------------------------------------ actions for the tasks
 
     def has_work(self):
         limit = self.opts.table_actions_per_user
-        return self.ready and (limit <= 0 or self.actions < limit)
+        work = self.ready and (limit <= 0 or self.actions < limit)
+        # Read by common/autostop.py: when every user is done, the run stops by itself.
+        self.work_done = not work
+        return work
 
     def idle(self):
+        """Nothing (more) to do: stay idle. Don't end the user: Locust would start a replacement that does the
+        work again (see common/autostop.py)."""
         gevent.sleep(IDLE_SECONDS)
 
     def show(self, name, where, log_total=False):
@@ -144,7 +155,8 @@ class TableUser(HttpUser):
         return result
 
     def log_total_once(self, name, result):
-        """How many rows this token sees, once per test: with only a few, the per-row cost doesn't show."""
+        """How many rows this token sees, once per test and run (dashboard: Logs tab): with only a few, the
+        per-row cost doesn't show."""
         key = type(self).__name__
         if key not in _totals_logged:
             _totals_logged.add(key)

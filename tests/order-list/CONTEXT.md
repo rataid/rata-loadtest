@@ -54,7 +54,7 @@ come from the PM before a real run.
 | Parallel requests per user | 1 | code (one query at a time per page) |
 | Payload size | small request; response grows with rows per page (10 default, up to 100) | code |
 | Think time between actions | unknown; assumption 3-10 s | PM / team |
-| Repeat per user (once, or until stopped) | repeat until stopped (read-only) | assumption |
+| Repeat per user (once, or until stopped) | 20 actions, then done (`table-actions-per-user`; 0 = until stopped, for a fixed Run time) | assumption |
 
 - **Cases to run** (small → full), until the PM gives numbers:
   - A: 1 user, rows 10, all actions — baseline response time per action.
@@ -88,5 +88,4 @@ come from the PM before a real run.
 ## 7. People
 
 - **Runs the Locust VM:** SRE
-- **Time slot agreed with:** unknown (Kin, and anyone else load testing sandbox)
 - **Reviewer of the generated script:** unknown

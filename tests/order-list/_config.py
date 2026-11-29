@@ -19,8 +19,8 @@ STATUSES = ["DRAFT", "WF_PAYMENT", "NEW", "COMPLETED", "CANCELED", "PAYMENT_TROU
 # The "all" tab asks for every status the user may list; the backend still applies the user's permissions.
 ALL_TAB = {"status": {"in": STATUSES}}
 
-# The custom parameters this test reads. With OrderListUser ticked, the dashboard shows only these (and rata-token);
-# a prefix covers every field starting with it (see common/dashboard.py).
+# The custom parameters this test reads. With OrderListUser ticked, the dashboard shows only these (plus rata-token
+# and run-by); a prefix covers every field starting with it (see common/dashboard.py).
 FORM_FIELDS = ["table-"]  # every table-* field; single fields also work: "table-rows" or "tableRows"
 
 # Used when table-search-terms is left empty. Replace with real customer names or order refs from sandbox.

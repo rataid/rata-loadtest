@@ -7,7 +7,8 @@ Each Locust user does what Stackboard does for every file:
 2. `PUT` the file to the upload link (Linode assets proxy → bucket)
 3. `createAssetFromKey` (GraphQL, gateway → `base`)
 
-A user uploads one batch of files, 3 at a time (same as Stackboard), and then stays idle.
+A user uploads one batch of files, 3 at a time (same as Stackboard), and is then done. When every user is done, the
+run stops by itself.
 Each file is a real binary STL (a mesh that opens in a 3D viewer), built in memory at Start in the size you set, with a
 unique id in its header so no two uploads are the same file (`common/files.py`).
 
@@ -30,17 +31,21 @@ For this test:
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `upload-file-mb` | 0 = 15 MB | Size of each file in MB. Set it per case (see table) |
+| `upload-file-mb` | 0 = 15 MB | Size of each file in MB, at most 100. Set it per case (see table) |
 | `upload-files-per-batch` | 0 = 25 | Files in one batch (one patient's Design Export drop). Set it per case |
-| `upload-batches-per-user` | 1 | Batches each user uploads, then it stays idle. 0 = repeat until stopped |
-| `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
+| `upload-batches-per-user` | 1 | Batches each user uploads; then it is done. 0 = repeat until stopped |
+| `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3), at most 10 |
 | `upload-wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
 
 `0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 15 MB and 25 files (case A).
 
-With `upload-batches-per-user` 1, every user uploads its batch once and then idles. When the requests per second drop
-to 0, everyone is done: press **Stop**.
+With `upload-batches-per-user` 1, every user uploads its batch once. When every user is done, the run stops by itself
+and the bar at the top turns grey ("Last run"); you don't need to press **Stop**.
+
+Start refuses `upload-file-mb` over 100 and `upload-parallel` over 10, and says so on the form. Every upload in
+flight holds its file in the Locust VM's memory, so a typo there (1500 for 15) could take the shared dashboard down;
+a file over 100 MB couldn't pass Cloudflare anyway.
 
 ## Cases
 
@@ -85,8 +90,7 @@ Write down the start and end time of every case.
 
 | Failure | Cause |
 |---|---|
-| `token missing` | The token field was empty. Stop, paste a token, start again. |
-| `Unauthorized` on steps 1 or 3 | Token expired or wrong. Get a new one and restart the case. |
+| `Unauthorized` on steps 1 or 3 | The token is wrong, or it expired during the run (it works for 1 day after login; Start already refuses an empty or expired one). Log in again, copy the new token and restart the case. |
 | `status 413` on step 2 | File over the proxy limit (30 MB). Only happens if `upload-file-mb` is above 30. |
 | `status 403: AccessDenied` on step 2 | Storage refused the link: it expired before the upload started (links last 5 minutes), or the proxy changed the request. |
 | `status 502` / `status 504` on step 2 | Proxy overloaded or timed out. This is what the test is looking for: note the case and the user count. |
@@ -123,11 +127,10 @@ For the report:
 TEST=stl-presign-upload ./run-local.sh          # macOS / Linux
 ```
 
-Then open `http://localhost:8089`. Add `-Version <x.y.z>` (Windows) or `VERSION=<x.y.z>` (macOS/Linux) to run the
-same Locust version as the VM.
+Then open `http://localhost:8089`. It runs the same Locust version as the VM.
 
-A local run is only for checking that the token, the settings and the three steps work. Use small values:
-1 user, `upload-file-mb` 1, `upload-files-per-batch` 3. It uploads 3 real test files to sandbox.
+A local run is only for checking that the token, the settings and the three steps work. Fill the start form as on
+the VM (Host, token, `run-by`) with small values: 1 user, `upload-file-mb` 1, `upload-files-per-batch` 3. It uploads 3 real test files to sandbox.
 Don't run the real cases from a laptop: the 15 MB uploads would measure your internet, not the server.
 
 ## After the test
@@ -138,10 +141,13 @@ Everything uses resource key `loadtest_presign|file_asset_id`:
 
 Nothing is deleted automatically. All three cases together leave about 20 GB (1,395 files), so clean up afterwards.
 
-**What to delete:** the dashboard lists every file the test put in storage.
+**What to delete:** the dashboard lists every file the test put in storage, from the moment its upload succeeded
+(also when the run was stopped right after).
 - **Test data** tab: one row per file, newest first (the last 500).
-- **Download Data → Download test data CSV**: all of them, since Locust last started. Download it after each run
-  and save it with the results: the list is kept in memory and is empty again after a Locust restart.
+- **Download Data → Download test data CSV (latest run)**: the files of your run. Download it after each run and
+  save it with the results. **(all runs)** has every run's files.
+- On the VM the list is also kept in a file, so it is still there after a Locust restart. On your own machine
+  (`run-local`) it is in memory only.
 
 Each row has the storage key, the size, and the asset id:
 
@@ -149,6 +155,7 @@ Each row has the storage key, the size, and the asset id:
 |---|---|---|
 | `created` | the file in the bucket and its asset row | `deleteAssets(ids: [...])` on the gateway with the asset ids: it deletes both the row and the file. Run it by hand (e.g. a GraphQL client with a sandbox token), in chunks of about 50 ids |
 | `missing (step 3 failed)` | only the file in the bucket | delete the storage key in `assets-dynamic-dev` directly (someone with bucket access, e.g. SRE) |
+| `unknown (stopped during step 3)` | the file in the bucket; maybe its asset row (the run was stopped before step 3 answered) | look the asset up by its storage key: `assets` query with `where: { url: { equals: "<storage key>" } }`. Found: `deleteAssets` with its id. Not found: delete the storage key directly |
 
 Files from a run whose CSV was lost can still be found by their resource key (`assets` query with
 `where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket prefix

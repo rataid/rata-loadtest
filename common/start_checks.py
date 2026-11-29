@@ -1,0 +1,130 @@
+"""
+Checks that run when Start is pressed on the dashboard, before Locust starts the run.
+
+Locust's start form only checks its own fields. A check here can refuse a Start with a reason, and the form shows
+it like Locust's own start errors:
+
+    from common.start_checks import start_check
+
+    @start_check
+    def _need_run_by(start):
+        if not start.text("run_by"):
+            return "Fill in run-by (your name), so others can see whose test is running."
+
+A check gets the Start that was pressed (class Start below) and returns the reason to refuse it, or None.
+  - Checks run in the order they were added (the order the modules are imported); the first reason wins.
+  - Only a new run is checked. "Edit running load test" posts to the same address and is let through.
+  - A check that raises is logged and skipped, so a broken check can't block every Start.
+  - Headless runs (no dashboard, e.g. a dry run) aren't checked.
+
+Today's checks: exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that
+is filled in and not expired (common/auth.py), upload sizes within their limits (common/upload.py).
+"""
+
+import logging
+
+from flask import g, jsonify, request
+from locust import events
+from locust.runners import STATE_RUNNING, STATE_SPAWNING
+from locust.util.timespan import parse_timespan
+
+logger = logging.getLogger(__name__)
+_checks = []
+
+
+def start_check(check):
+    """Decorator: add `check(start) -> reason or None` to the checks run when Start is pressed."""
+    _checks.append(check)
+    return check
+
+
+def is_running(environment):
+    """True while a test is ramping up or running."""
+    runner = environment.runner
+    return runner is not None and runner.state in (STATE_SPAWNING, STATE_RUNNING)
+
+
+class Start:
+    """The Start that was pressed: the form as the dashboard sent it.
+
+    Field names are in Python spelling ("upload_file_mb" for upload-file-mb), values are text.
+    """
+
+    def __init__(self, environment, web_ui, form):
+        self.environment = environment
+        self.web_ui = web_ui
+        self.form = form
+
+    def text(self, name):
+        return (self.form.get(name) or "").strip()
+
+    def number(self, name):
+        """The field as a number, or None when it is empty, missing or not a number."""
+        try:
+            return float(self.text(name))
+        except ValueError:
+            return None
+
+    @property
+    def run_time(self):
+        """Run time in seconds, or None when it is empty (or not a time: Locust itself reports that)."""
+        try:
+            return parse_timespan(self.text("run_time")) if self.text("run_time") else None
+        except ValueError:
+            return None
+
+    @property
+    def picker_is_on(self):
+        return bool(self.web_ui.userclass_picker_is_active)
+
+    @property
+    def ticked(self):
+        """Names of the ticked user classes ([] when the class picker is off)."""
+        return self.form.getlist("user_classes")
+
+    @property
+    def user_classes(self):
+        """The user classes this Start would run."""
+        available = self.environment.available_user_classes
+        if self.picker_is_on and available:
+            ticked = self.ticked
+            return [cls for name, cls in available.items() if not ticked or name in ticked]
+        return list(self.environment.user_classes)
+
+
+def accepted(response):
+    """In an after_request: "start" when this request started a new run, "edit" when it edited a running one.
+
+    None for any other request, and for a Start or edit that was refused (by a check here or by Locust).
+    """
+    if request.endpoint != "locust.swarm" or g.get("rata_new_run") is None:
+        return None
+    answer = response.get_json(silent=True)
+    if not isinstance(answer, dict) or not answer.get("success"):
+        return None
+    return "start" if g.rata_new_run else "edit"
+
+
+@events.init.add_listener
+def _add_checks(environment, web_ui=None, **_kwargs):
+    if web_ui is None:
+        return  # headless run: no dashboard
+
+    @web_ui.app.before_request
+    def _check_start():
+        if request.endpoint != "locust.swarm":
+            return None
+        g.rata_new_run = not is_running(environment)
+        if not g.rata_new_run:
+            return None  # "Edit running load test"
+        start = Start(environment, web_ui, request.form)
+        for check in _checks:
+            try:
+                reason = check(start)
+            except Exception:  # noqa: BLE001  (a broken check must not block every Start)
+                logger.exception("Start check %s failed and was skipped", getattr(check, "__name__", check))
+                continue
+            if reason:
+                g.rata_new_run = None  # refused: neither a start nor an edit
+                return jsonify({"success": False, "host": environment.host, "message": reason})
+        return None

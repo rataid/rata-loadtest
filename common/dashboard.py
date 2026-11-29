@@ -23,16 +23,17 @@ Hidden fields are still sent with their values when you press Start; a class onl
 harmless.
 
 Start also refuses a run unless exactly one user class is ticked (one test per run, so its results aren't mixed
-with another test's). The form shows the reason, like Locust's own start errors. Editing a running test isn't
-checked.
+with another test's). The form shows the reason, like Locust's own start errors (common/start_checks.py). Editing a
+running test isn't checked.
 """
 
 import json
 import re
 
-from flask import jsonify, request
+from flask import request
 from locust import events
-from locust.runners import STATE_RUNNING, STATE_SPAWNING
+
+from common.start_checks import start_check
 
 SCRIPT = r"""
 <script>
@@ -124,24 +125,21 @@ def _common_fields(environment, fields_by_class):
     return sorted(n for n in names if not any(n.startswith(p) for p in prefixes))
 
 
+@start_check
+def _one_class_per_run(start):
+    if not start.picker_is_on:
+        return None  # one locustfile loaded (run-local): there is nothing to pick
+    ticked = start.ticked
+    if len(ticked) == 1:
+        return None
+    found = f" (ticked: {', '.join(ticked)})" if ticked else ""
+    return f"Tick exactly one user class: one test per run{found}."
+
+
 @events.init.add_listener
 def _add_script(environment, web_ui=None, **_kwargs):
     if web_ui is None:
         return  # headless run: no dashboard
-
-    @web_ui.app.before_request
-    def _one_class_per_run():
-        if request.endpoint != "locust.swarm" or not web_ui.userclass_picker_is_active:
-            return None
-        runner = environment.runner
-        if runner is not None and runner.state in (STATE_SPAWNING, STATE_RUNNING):
-            return None  # "Edit running load test" posts here too
-        ticked = request.form.getlist("user_classes")
-        if len(ticked) == 1:
-            return None
-        found = f" (ticked: {', '.join(ticked)})" if ticked else ""
-        return jsonify({"success": False, "host": environment.host,
-                        "message": f"Tick exactly one user class: one test per run{found}."})
 
     @web_ui.app.after_request
     def _inject(response):

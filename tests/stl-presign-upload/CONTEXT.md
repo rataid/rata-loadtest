@@ -16,7 +16,8 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
 - **Already deployed to the test environment?** Not yet when the test was written: sandbox still returned the raw
   Linode upload link (backend PR not merged), so the test sends `*.linodeobjects.com` links to the proxy itself,
   like the frontend does.
-- **User action:** Aligner → Design → Rt. Export → drop 60 STL files on Design Export. Files upload 3 at a time.
+- **User action:** Aligner → Design → Rt. Export → drop a patient's STL files on Design Export (about 25, up to
+  160). Files upload 3 at a time.
   When all succeed, the files are attached to the design export.
 - **Where in the frontend (stackboard):** `src/components/presign-url-upload/presign-upload.ts` (`presignUpload`,
   `presignUploadQueue`), `src/components/presign-url-upload/upload-presigned-url.ts` (the PUT),
@@ -58,7 +59,8 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
   `assets-dynamic-dev`, region `sg-sin-1`)
 - **Known limits:** proxy body size 30 MB per request (`413` above); Cloudflare rejects requests over 100 MB;
   upload links expire after 300 s (checked when the upload starts).
-- **Auth:** sandbox Stackboard → DevTools → `localStorage.getItem('rata.token')`. It expires; get a fresh one per run.
+- **Auth:** sandbox Stackboard → DevTools → `localStorage.getItem('rata.token')`. It works for 1 day after login
+  (backend `expiresIn: '1d'`); Start refuses an expired one.
 
 ## 5. Test data and cleanup
 
@@ -79,5 +81,4 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
 ## 7. People
 
 - **Runs the Locust VM:** SRE
-- **Time slot agreed with:** Kin (Irsyad)
 - **Reviewer of the generated script:** <to fill>

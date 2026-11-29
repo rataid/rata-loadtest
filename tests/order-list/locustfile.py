@@ -9,8 +9,8 @@ allows, with a pause between actions:
   4 search        a search text on the current view (sent like the search box, after typing stops)
 Every action is the same GraphQL query the frontend sends, `filteredOrders`, with the same selection.
 
-After "table-actions-per-user" actions (default 20) the user stays idle until the test is stopped.
-Nothing is created or changed.
+After "table-actions-per-user" actions (default 20) the user is done and stays idle; when every user is done, the
+run stops by itself (common/autostop.py). Nothing is created or changed.
 
 This file is only the flow. The order list specifics are in _config.py; paging, pauses and the table-* form
 fields are shared with other table tests in common/table.py; the token field is in common/.

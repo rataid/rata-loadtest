@@ -6,15 +6,20 @@ repo root (run-local, the dry run, the debugger and the VM all do this), and Loc
 the import path. This folder is outside tests/, so Locust never loads it as a test by itself.
 
 Importing it adds the shared form fields once, however many tests import it:
-  --rata-token   sandbox Stackboard token, typed into the form for each run
+  --rata-token   sandbox Stackboard token, typed into the form for each run (common/auth.py)
   --run-by       your name, shown on the dashboard's "Load test running" banner (common/run_status.py)
+and what every run gets:
+  - checks when Start is pressed (common/start_checks.py): one user class, run-by, a token that hasn't expired;
+  - the run stops by itself when every user has finished its work (common/autostop.py);
+  - the "Test data" tab and CSV with what the run created, for cleanup (common/test_data.py).
 
 File upload tests also import common.upload (the upload-* fields and the presigned upload steps), and list page
 tests common.table (the table-* fields, paging and search). They aren't imported here, so their fields only
 appear when such a test is loaded.
 """
 
-from common import dashboard  # noqa: F401  (adds the custom parameter filter to the dashboard)
+from common import autostop  # noqa: F401  (stops the run when every user has finished its work)
+from common import dashboard  # noqa: F401  (adds the custom parameter filter; Start needs exactly one user class)
 from common import run_status  # noqa: F401  (adds the run-by field, the "Load test running" banner, Stop check)
 from common import test_data  # noqa: F401  (adds the "Test data" tab and CSV to the dashboard)
 from common.auth import auth_headers, report_missing_token, token

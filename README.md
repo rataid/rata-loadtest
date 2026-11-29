@@ -12,15 +12,24 @@ rata-loadtest/
 ├── new-loadtest.mjs       start Claude Code with /new-loadtest (Node, any system)
 ├── run-local.ps1/.sh      run a test's dashboard locally in Docker
 ├── tools/
-│   └── dryrun.ps1/.sh     run a test's dry run (fake server, no network)
-├── common/                code shared by every test: the token field, GraphQL and failure helpers;
+│   ├── check.ps1/.sh      run every check below in one go (do it before you push)
+│   ├── dryrun.ps1/.sh     run a test's dry run (fake server, no network)
+│   ├── check_dashboard.py checks what common/ adds to the dashboard, on a local Locust
+│   └── check_vm.py        checks the VM's supervisor (vm/supervisor.py)
+├── common/                code shared by every test:
+│                          auth.py the token field and its checks; http.py GraphQL and failure helpers;
+│                          config.py loads a test's _config.py;
 │                          upload.py for file upload tests (upload-* fields and the presign upload steps);
 │                          files.py builds their test files (stl, pdf, png) in memory;
 │                          table.py for list page tests (table-* fields, paging and search);
-│                          dashboard.py shows only the ticked tests' custom parameters;
+│                          start_checks.py lets a module refuse a Start with a reason;
+│                          dashboard.py shows only the ticked test's custom parameters, one test per run;
+│                          run_status.py the run-by field and the "Load test running" bar;
+│                          autostop.py stops a run when every user has finished its work;
 │                          test_data.py lists the test data created (Test data tab, CSV) for cleanup
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
+├── .github/workflows/     runs tools/check.sh on every push and pull request
 ├── .claude/skills/
 │   └── new-loadtest/      the /new-loadtest command for Claude Code
 └── tests/
@@ -73,7 +82,8 @@ cases, settings and what to watch.
    `npm run loadtest:new -- tests/<test-name>/CONTEXT.md`.
 4. **Review** the generated script: how much data it creates, which hosts it calls, the per-user limit.
 5. **Rehearse locally** with your own token, 1 user and small values (see "Check a test" below).
-6. Merge it to `master`. The Locust VM picks it up within a minute or two (see "Where tests run").
+6. Run every check (`tools/check`, see "Check a test"), then merge it to `master`. The Locust VM picks it up by
+   itself (see "Where tests run").
 
 Without Claude Code, follow the same steps by hand with `CLAUDE.md` and the reference test.
 
@@ -81,28 +91,37 @@ Without Claude Code, follow the same steps by hand with `CLAUDE.md` and the refe
 
 Windows (PowerShell):
 ```powershell
-.\tools\dryrun.ps1 -Test <test-name>                 # fake server only, no network
+.\tools\check.ps1                                    # every check, before you push (about 2 minutes)
+.\tools\dryrun.ps1 -Test <test-name>                 # one test's dry run: fake server only, no network
 .\run-local.ps1 -Test <test-name>                    # dashboard at http://localhost:8089
-.\run-local.ps1 -Test <test-name> -Version <x.y.z>   # same Locust version as the VM
 ```
 
 macOS / Linux (bash):
 ```bash
-./tools/dryrun.sh <test-name>                        # fake server only, no network
+./tools/check.sh                                     # every check, before you push (about 2 minutes)
+./tools/dryrun.sh <test-name>                        # one test's dry run: fake server only, no network
 TEST=<test-name> ./run-local.sh                      # dashboard at http://localhost:8089
-TEST=<test-name> VERSION=<x.y.z> ./run-local.sh      # same Locust version as the VM
 ```
 
-Both need Docker (Docker Desktop on Windows and macOS). The dry run runs with networking off, so it can't reach any real service. Only tests that
-write data or upload files have one; read-only tests are checked with a local rehearsal.
-`run-local` does send real requests once you start a test, so use sandbox and keep it small.
+All need Docker (Docker Desktop on Windows and macOS), and use the Locust version the VM runs (the image tag in
+`vm/docker-compose.yml`; `-Version <x.y.z>` or `VERSION=<x.y.z>` picks another).
+
+- **`tools/check`** runs everything with networking off, so it can't reach any real service: all tests load
+  together as on the VM, every test's dry run, what `common/` adds to the dashboard (the Start checks, the running
+  bar's status, a run stopping by itself, the Test data list) and the VM's supervisor. Run it before every push:
+  `master` goes live on the VM by itself. GitHub runs the same on every push and pull request
+  (`.github/workflows/check.yaml`).
+- **The dry run** covers one test. Only tests that write data or upload files have one; read-only tests are checked
+  with a local rehearsal.
+- **`run-local`** does send real requests once you start a test, so use sandbox and keep it small.
 
 ## Where tests run
 
 Real load tests run on the Locust VM in Singapore (Docker), managed by SRE. After a one-time setup
 ([vm/README.md](vm/README.md)) the VM pulls `master` by itself and loads every test with `--class-picker`: on the
 dashboard, tick the test's user class under **User classes** and start. A new test appears a minute or two after it
-is merged; a test that doesn't load is skipped and the previous version keeps running.
+is merged; a test that doesn't load is skipped and the previous version keeps running. The VM never reloads while a
+test is running, nor in the 30 minutes after one ended, so that run's results can still be downloaded.
 
 Only files named `locustfile.py` are tests: any other `.py` file under `tests/` must start with `_`
 (see CLAUDE.md rule 14).
@@ -114,10 +133,11 @@ The same steps for every test; the test's README gives the values (cases, settin
 1. **Is sandbox free?** Open the VM's dashboard. A red bar at the top means someone's test is running (whose, since
    when, until when): wait, and don't stop it. Load test sandbox only from this VM; if you need to test from
    anywhere else, or during a deploy, tell the team first, so results don't mix.
-2. **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. Get it just before
-   the test, because it expires (a test may need a particular account; its README says so). Type it only into the
-   Locust form; never in chat, files, or the Docker command or environment (values given at startup can be read in
-   the dashboard page source).
+2. **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. It works for 1 day
+   after you logged in; Start refuses an empty or expired token, and one that would expire before the Run time is
+   over (log in again for a new one). A test may need a particular account; its README says so. Type it only into
+   the Locust form; never in chat, files, or the Docker command or environment (values given at startup can be read
+   in the dashboard page source).
 3. **Start form:**
    - **User classes:** tick only the test's class (Start refuses more than one). The custom parameters then show
      only that test's fields, with the shared ones on top.
@@ -126,17 +146,19 @@ The same steps for every test; the test's README gives the values (cases, settin
    - **`rata-token`:** your token. **`run-by`:** your name, required: the red bar shows it to everyone while your
      test runs, and Stop asks before stopping someone's run (`common/run_status.py`).
    - The test's own fields: see its README. Leave a field at its default unless the case says otherwise.
-   - **Advanced options:** **Run time**, a cap a bit longer than the case should take (e.g. `15m`), so the test
-     stops by itself if you step away. **Profile**, a name for the run (e.g. `stl-caseA-2026-11-29`), shown in the
-     downloaded report.
-   - Press **Start** and note the time.
+   - **Advanced options:** **Run time**, a cap a bit longer than the case should take (e.g. `15m`), in case the
+     test hangs or is set to repeat. It holds even if you edit the running test. **Profile**, a name for the run
+     (e.g. `stl-caseA-2026-11-29`), shown in the downloaded report.
+   - Press **Start** and note the time. If Start is refused, the form says why (e.g. two classes ticked, no
+     `run-by`, an expired token, a value over its limit).
 4. **During the run:** watch the rows and the **Failures** tab (the test's README says what each means) and Grafana.
-   Each user does a fixed amount of work and then idles, and Locust doesn't stop by itself when everyone is idle:
-   when requests per second drop to 0, press **Stop** (or Run time stops it).
-5. **After the run:** in **Download Data**, download the report, and the test data CSV if the test created data (the
-   **Test data** tab; it is lost when Locust restarts). Take the Grafana screenshots, and save everything in the
-   test's `results/<date>/` with the report template filled in. Hand the test data CSV to whoever deletes it (the
-   test's README, "After the test").
+   Each user does a fixed amount of work. When every user is done, the run stops by itself and the bar turns grey
+   ("Last run"). Press **Stop** only to end it early; a run set to repeat goes on until Stop or Run time.
+5. **After the run:** in **Download Data**, download the report, and the test data CSV (latest run) if the test
+   created data (also on the **Test data** tab). Take the Grafana screenshots, and save everything in the test's
+   `results/<date>/` with the report template filled in. Hand the test data CSV to whoever deletes it (the test's
+   README, "After the test"). Don't wait long: the results stay on the dashboard until the next Start, or until
+   the VM loads new tests (not sooner than 30 minutes after your run ended).
 
 ## Rules
 

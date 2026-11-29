@@ -2,9 +2,9 @@
 # Run Locust locally in Docker with one test's locustfile.py (macOS / Linux; Windows: run-local.ps1).
 # Then open http://localhost:8089 in the browser.
 #
-#   ./run-local.sh                                   default test (stl-presign-upload), newest Locust
+#   ./run-local.sh                                   default test (stl-presign-upload), the VM's Locust version
 #   TEST=stl-presign-upload ./run-local.sh           pick a test folder under tests/
-#   VERSION=2.47.0 ./run-local.sh                    a specific Locust version (use the one on the VM)
+#   VERSION=2.48.0 ./run-local.sh                    another Locust version (default: from vm/docker-compose.yml)
 #   DETACH=1 ./run-local.sh                          run in the background; stop: docker stop rata-locust-local
 #   ./run-local.sh --class-picker                    extra Locust options go at the end
 #
@@ -14,7 +14,9 @@ set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 test_name="${TEST:-stl-presign-upload}"
-version="${VERSION:-latest}"
+# The Locust version the VM runs: the image tag in vm/docker-compose.yml.
+vm_version="$(sed -n 's/^ *image: locustio\/locust:\([^ ]*\).*/\1/p' "$repo_dir/vm/docker-compose.yml" | head -n 1 | tr -d '\r')"
+version="${VERSION:-${vm_version:-latest}}"
 port="${PORT:-8089}"
 test_dir="$repo_dir/tests/$test_name"
 
@@ -28,7 +30,7 @@ docker rm -f "$name" >/dev/null 2>&1 || true
 
 if [ "${DETACH:-}" = "1" ]; then mode="-d"; else mode="-it"; fi
 
-echo "Test: $test_name"
+echo "Test: $test_name (Locust $version)"
 echo "Locust dashboard: http://localhost:$port"
 if [ "$mode" = "-d" ]; then
   echo "Running in the background. Stop it with: docker stop $name"
