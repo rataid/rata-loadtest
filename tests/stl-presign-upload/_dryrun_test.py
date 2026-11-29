@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOCUSTFILE = os.path.join(HERE, "locustfile.py")
 # The repo root, so the locustfile can import common/ (as when Locust starts from the repo root).
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
-# This folder, for the test's own helper file (_stl_presign_upload.py), as Locust does.
+# This folder, as Locust does when it loads the locustfile.
 sys.path.insert(0, HERE)
 
 
@@ -39,7 +39,7 @@ def serve(port, mode, lifetime, put_delay):
 
     state = {"running": 0, "max": 0, "puts": 0, "presign": 0, "assets": 0, "gql": 0,
              "auth_on_put": 0, "auth_missing_on_gql": 0, "ctype": [],
-             "put_path_ok": 0, "put_query_ok": 0}
+             "put_path_ok": 0, "put_query_ok": 0, "put_valid_stl": 0, "put_sizes": [], "put_headers": []}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -101,12 +101,18 @@ def serve(port, mode, lifetime, put_delay):
                 ctype = self.headers.get("Content-Type")
                 if ctype not in state["ctype"]:
                     state["ctype"].append(ctype)
-            self.rfile.read(int(self.headers["Content-Length"]))
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            # A binary STL: 80-byte header, triangle count, 50 bytes per triangle.
+            valid_stl = len(body) >= 84 and len(body) == 84 + 50 * int.from_bytes(body[80:84], "little")
             path, _, query = self.path.partition("?")
             name = path.rsplit("/", 1)[-1]
             with lock:
                 state["put_path_ok"] += path.startswith("/loadtest-presign/file/a/b/c/")
                 state["put_query_ok"] += query == f"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=sig-{name}"
+                state["put_valid_stl"] += valid_stl
+                if len(body) not in state["put_sizes"]:
+                    state["put_sizes"].append(len(body))
+                state["put_headers"].append(body[:80].decode("latin-1"))
             time.sleep(20 if mode == "hang" else put_delay)
             with lock:
                 state["running"] -= 1
@@ -145,7 +151,7 @@ def main(only):
     spec = importlib.util.spec_from_file_location("locustfile_under_test", LOCUSTFILE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    from common import short_body
+    from common import short_body, test_data
     import common.upload as upload_mod
     from common.upload import upload_settings, upload_target
     failures = []
@@ -190,6 +196,7 @@ def main(only):
                 setattr(upload_mod, key, value)
             runner.start(users, spawn_rate=users)
             result = types.SimpleNamespace()
+            listed_before = len(test_data._records)
             if stop_at is not None:
                 gevent.sleep(stop_at)
                 runner.stop()
@@ -201,6 +208,7 @@ def main(only):
                 runner.stop()
             result.rows, result.errors = snapshot(env)
             result.state = fetch_state(base)
+            result.listed = test_data._records[listed_before:]  # rows for the "Test data" tab
             runner.quit()
             for key, value in saved.items():
                 setattr(upload_mod, key, value)
@@ -217,6 +225,34 @@ def main(only):
     @scenario
     def helpers():
         """pure helper functions"""
+        import struct
+        import zlib
+        from common import files
+        for kind in ("stl", "pdf", "png", "bin"):
+            a, b = files.file_bytes(kind, 0.2), files.file_bytes(kind, 0.2)
+            slack = 50 if kind == "stl" else 1
+            check(f"{kind} test file: size as set, unique per upload",
+                  0 <= 209715 - len(a) < slack and len(a) == len(b) and a != b, (len(a), len(b)))
+        stl = files.file_bytes("stl", 0.2)
+        check("stl test file: header, triangle count and length agree",
+              len(stl) == 84 + 50 * struct.unpack("<I", stl[80:84])[0])
+        pdf = files.file_bytes("pdf", 0.2)
+        start = int(re.search(rb"startxref\n(\d+)", pdf).group(1))
+        offsets = [int(o) for o in re.findall(rb"(\d{10}) 00000 n ", pdf)]
+        check("pdf test file: header, end marker, and every xref offset points at its object",
+              pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") and pdf[start:].startswith(b"xref")
+              and all(pdf[o:].startswith(b"%d 0 obj" % (i + 1)) for i, o in enumerate(offsets)))
+        png, pos, crc_ok, idat = files.file_bytes("png", 0.2), 8, True, b""
+        while pos < len(png):
+            length, kind = struct.unpack(">I", png[pos:pos + 4])[0], png[pos + 4:pos + 8]
+            data = png[pos + 8:pos + 8 + length]
+            crc_ok &= zlib.crc32(kind + data) & 0xFFFFFFFF == struct.unpack(">I", png[pos + 8 + length:pos + 12 + length])[0]
+            if kind == b"IHDR":
+                width, height = struct.unpack(">II", data[:8])
+            idat += data if kind == b"IDAT" else b""
+            pos += 12 + length
+        check("png test file: every chunk's CRC is right and the pixels decompress to width x height",
+              crc_ok and pos == len(png) and len(zlib.decompress(idat)) == height * (1 + width * 3))
         defaults = upload_settings(types.SimpleNamespace(
             upload_file_mb=0.0, upload_files_per_batch=0, upload_batches_per_user=1, upload_parallel=3,
             upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
@@ -254,6 +290,14 @@ def main(only):
         check("token sent to the gateway only, never with the upload",
               (r.state["auth_missing_on_gql"], r.state["auth_on_put"]) == (0, 0))
         check("file type is model/stl", r.state["ctype"] == ["model/stl"], r.state["ctype"])
+        check("every upload is a valid binary STL", r.state["put_valid_stl"] == 12, r.state["put_valid_stl"])
+        check("all 12 files listed for cleanup, with asset id and storage key",
+              len(r.listed) == 12 and all(x["asset"] and x["row"] == "created" and x["key"].startswith("loadtest-presign/")
+                                         and x["resource"] == "loadtest_presign|file_asset_id" for x in r.listed), r.listed[:1])
+        check("every upload is unique (its own id in the STL header)",
+              len(set(r.state["put_headers"])) == 12, r.state["put_headers"][:3])
+        check("size as set (0.2 MB, within one 50-byte triangle)",
+              len(r.state["put_sizes"]) == 1 and 0 <= 209715 - r.state["put_sizes"][0] < 50, r.state["put_sizes"])
         check("no failures", not r.errors, r.errors)
 
     @scenario
@@ -328,6 +372,9 @@ def main(only):
         r = run("assetnull", 8210, users=1, seconds=3)
         check("step 3 counted as failed",
               r.errors.get("POST 3 createAssetFromKey :: no createAssetFromKey in the answer") == 6, r.errors)
+        check("the 6 files are still listed for cleanup, marked as missing their asset row",
+              len(r.listed) == 6 and all(not x["asset"] and x["row"].startswith("missing") for x in r.listed),
+              r.listed[:1])
 
     @scenario
     def no_token():

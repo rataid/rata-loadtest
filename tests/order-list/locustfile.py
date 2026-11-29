@@ -12,7 +12,7 @@ Every action is the same GraphQL query the frontend sends, `filteredOrders`, wit
 After "table-actions-per-user" actions (default 20) the user stays idle until the test is stopped.
 Nothing is created or changed.
 
-This file is only the flow. The order list specifics are in _order_list.py; paging, pauses and the table-* form
+This file is only the flow. The order list specifics are in _config.py; paging, pauses and the table-* form
 fields are shared with other table tests in common/table.py; the token field is in common/.
 """
 
@@ -21,15 +21,18 @@ import random
 from locust import task
 
 from common.table import TableUser
-from _order_list import ALL_TAB, DEFAULT_SEARCH_TERMS, FILTERED_ORDERS_QUERY, ORDER_BY, STATUSES, status_where
+from common.config import load_config
+
+config = load_config(__file__)  # this folder's _config.py: what makes this test this test
 
 
 class OrderListUser(TableUser):
     # No host here: the target is the Host field on the start form (sandbox: https://gateway-sandbox-dynamic.rata.id).
-    query = FILTERED_ORDERS_QUERY
+    query = config.FILTERED_ORDERS_QUERY
     field = "filteredOrders"
-    order_by = ORDER_BY
-    default_search_terms = DEFAULT_SEARCH_TERMS
+    order_by = config.ORDER_BY
+    default_search_terms = config.DEFAULT_SEARCH_TERMS
+    form_fields = config.FORM_FIELDS
 
     def on_start(self):
         super().on_start()
@@ -42,15 +45,15 @@ class OrderListUser(TableUser):
         """1. Open /order: the 'all' tab, first page."""
         if not self.has_work():
             return self.idle()
-        self.show("1 open list (all)", ALL_TAB, log_total=True)
+        self.show("1 open list (all)", config.ALL_TAB, log_total=True)
 
     @task(3)
     def status_tab(self):
         """2. Click a status tab: its first page."""
         if not self.has_work():
             return self.idle()
-        status = random.choice(STATUSES)
-        self.show(f"2 status tab ({status})", status_where(status))
+        status = random.choice(config.STATUSES)
+        self.show(f"2 status tab ({status})", config.status_where(status))
 
     @task(2)
     def next_page(self):

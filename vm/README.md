@@ -65,8 +65,11 @@ docker compose -f vm/docker-compose.local.yml down -v
 | New or changed test merged to `master` | nothing |
 | A merged test doesn't load | nothing on the VM: the old version keeps running; the log shows `don't load` with the error, and the team fixes the test |
 | `vm/supervisor.py` changed | `docker compose restart locust` (the supervisor itself only reloads on restart) |
-| Upgrade Locust | change the `locust` image tag, `docker compose up -d` |
+| Upgrade Locust | change the `locust` image tag, `docker compose up -d`, then open the start form once: tick a single test and check that only its custom parameters show. That filter (`common/dashboard.py`) depends on the dashboard's page; if a new Locust changes it, every field shows again (nothing breaks) until it's updated |
 | Stop it | `docker compose down` |
+
+The dashboard's **Test data** tab and CSV (what the tests uploaded, for cleanup) are kept in memory: after a restart
+they start empty. Testers download the CSV after each run.
 
 Don't put tokens in the compose file or the environment: values given at startup can be read in the dashboard
 page source. Testers type their token into the start form for each run.

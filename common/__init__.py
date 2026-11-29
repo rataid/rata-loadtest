@@ -13,6 +13,8 @@ tests common.table (the table-* fields, paging and search). They aren't imported
 appear when such a test is loaded.
 """
 
+from common import dashboard  # noqa: F401  (adds the custom parameter filter to the dashboard)
+from common import test_data  # noqa: F401  (adds the "Test data" tab and CSV to the dashboard)
 from common.auth import auth_headers, report_missing_token, token
 from common.http import failure_reason, gql_post, short_body
 

@@ -1,7 +1,7 @@
 """
 Shared by the tests that upload files through presigned URLs (Stackboard's presign upload, any file type).
 
-Import it from an upload test's helper file (`from common.upload import ...`). Importing it adds the upload fields
+Import it from an upload test (`from common.upload import ...`). Importing it adds the upload fields
 to the form once, however many upload tests import it. common/__init__.py doesn't import it, so the fields only
 appear when an upload test is loaded.
 
@@ -12,19 +12,20 @@ appear when an upload test is loaded.
   --upload-wait-seconds       pause between two drops of one user
   --upload-proxy-endpoint     Linode assets proxy
 
-Each test passes its own file type, resource key and defaults; this module does the three steps for one file:
+Each test passes its own file kind (stl, pdf, png: real files built by common/files.py), MIME type, resource key
+and defaults; this module does the three steps for one file:
   1. generatePresignedUploadUrl  (GraphQL, gateway)
   2. PUT the file                (Linode assets proxy -> bucket)
   3. createAssetFromKey          (GraphQL, gateway)
 """
 
-import os
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from locust import events
 
+from common import files, test_data
 from common.http import failure_reason, gql_post
 
 # (connect, no progress) in seconds. Without these a hung request waits forever and is never counted as a failure.
@@ -75,8 +76,12 @@ def upload_settings(opts, default_file_mb, default_files_per_batch):
     )
 
 
-def upload_file(client, auth, file_name, mime_type, resource_key, size_mb, proxy_endpoint):
+def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, size_mb, proxy_endpoint, test=""):
     """Upload one file the way Stackboard does (3 steps). Returns True when its asset was created.
+
+    The file is a valid file of `file_kind` ("stl", "pdf", "png", "bin"; see common/files.py) of `size_mb`, with a
+    unique id stamped in. Every file that reaches storage is listed on the dashboard's "Test data" tab
+    (common/test_data.py), with its asset id, so someone can delete it later; `test` names the test there.
 
     Every step is a row in the results; a failed step is recorded there and stops this file.
     """
@@ -94,7 +99,7 @@ def upload_file(client, auth, file_name, mime_type, resource_key, size_mb, proxy
     url, route = upload_target(presigned["uploadUrl"], proxy_endpoint)
     with client.put(
         url,
-        data=payload(size_mb),
+        data=(body := files.file_bytes(file_kind, size_mb)),
         headers={"Content-Type": mime_type},
         name=f"2 PUT {route} ({size_mb:g} MB)",
         timeout=UPLOAD_TIMEOUT,
@@ -111,18 +116,28 @@ def upload_file(client, auth, file_name, mime_type, resource_key, size_mb, proxy
         {"input": {"key": presigned["key"], "resourceKey": resource_key}},
         "createAssetFromKey", auth, GRAPHQL_TIMEOUT,
     )
+    # The file is in storage now, with or without its asset row: list it for cleanup.
+    test_data.record_upload(test, resource_key, presigned["key"], len(body), (asset or {}).get("id"))
     return bool(asset)
 
 
-# One random buffer per size, shared by all users (keeps memory low). Made on first use, not at import.
-_payloads = {}
+@events.test_start.add_listener
+def _build_files(environment, **_kwargs):
+    """Build each file the ticked upload tests need, once, before any user starts (see common/files.py).
+
+    An upload test's user class names them with `file_kind`, `default_file_mb` and `default_files_per_batch`.
+    """
+    for user_class in environment.user_classes:
+        kind = getattr(user_class, "file_kind", None)
+        if kind:
+            settings = upload_settings(environment.parsed_options, user_class.default_file_mb,
+                                       getattr(user_class, "default_files_per_batch", 1))
+            files.prepare(kind, settings.file_mb)
 
 
-def payload(size_mb):
-    size = max(0, int(size_mb * 1024 * 1024))
-    if size not in _payloads:
-        _payloads[size] = os.urandom(size)
-    return _payloads[size]
+@events.test_stop.add_listener
+def _drop_files(**_kwargs):
+    files.clear()  # the next run may use another size
 
 
 def upload_target(upload_url, proxy_endpoint):

@@ -47,7 +47,7 @@ The four actions are tasks in the class picker (⚙ next to `OrderListUser`). Th
 | `table-actions-per-user` | 20 | Actions per user, then it stays idle. 0 = repeat until stopped |
 | `table-think-min` / `table-think-max` | 3 / 10 | Pause between two actions of one user, in seconds (random in between) |
 | `table-max-pages` | 5 | How deep a user pages before going back to the first page |
-| `table-search-terms` | empty = `a,an,ri,08` | Comma-separated search texts. Empty uses this test's defaults (`DEFAULT_SEARCH_TERMS` in `_order_list.py`); type real customer names or order refs from sandbox |
+| `table-search-terms` | empty = `a,an,ri,08` | Comma-separated search texts. Empty uses this test's defaults (`DEFAULT_SEARCH_TERMS` in `_config.py`); type real customer names or order refs from sandbox |
 
 This test reads only `rata-token` and the `table-*` fields (help text starts with "Table tests"; shared with any
 other table test, see `common/table.py`). The form also shows the other tests' fields, which don't affect it.

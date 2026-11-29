@@ -23,10 +23,11 @@ Collect these facts (the context form asks for them); most can't be read from th
 1. **One folder per test** under `tests/<test-name>/` with `locustfile.py`, `README.md` and `results/`.
    - `locustfile.py` holds **only the flow**: the user class, its tasks and steps, in the order a user does them,
      so a reviewer reads what the test does without scrolling past plumbing.
-   - Everything else of that test goes in a helper file next to it, named after the folder in snake_case with a
-     leading `_` (`order-list` → `_order_list.py`): the settings (`init_command_line_parser`), timeouts, queries,
-     constants and small helpers. `from _order_list import ...` works because Locust puts the locustfile's folder
-     on the import path.
+   - What makes the test this test goes in `_config.py` next to it: its query, filters or tabs, file type,
+     resource key, defaults, `FORM_FIELDS`, any fields of its own (`init_command_line_parser`) and small helpers
+     only it uses. The locustfile loads it with `config = load_config(__file__)` (`common/config.py`) and uses
+     `config.<NAME>`. Don't write `import _config`: every test has a `_config.py`, Locust loads all tests into one
+     process, and Python would give every test the first one it loaded; `load_config` keeps them apart.
    - Code more than one test needs goes in `common/` instead (rule 14).
 2. **No `host` on the user class.** The target is typed into the Host field of the start form, so one field decides
    where every test goes (a class host only shows up as a confusing second Host in the ⚙ settings). Put the
@@ -47,11 +48,19 @@ Collect these facts (the context form asks for them); most can't be read from th
      code behind them in `common/`, instead of each adding its own copy. Today: every presigned file upload test
      uses `common/upload.py` (`upload-file-mb`, `upload-files-per-batch`, …, and `upload_file()` for the 3 steps).
      It passes its own file type, resource key and defaults; `0` in a size or count field means "this test's
-     default" (`upload_settings(opts, DEFAULT_FILE_MB, DEFAULT_FILES_PER_BATCH)`). Every test of a Stackboard list
+     default" (`upload_settings(opts, DEFAULT_FILE_MB, DEFAULT_FILES_PER_BATCH)`). The files are real files of the
+     test's `FILE_KIND` (`stl`, `pdf`, `png`, or `bin` for random bytes; `common/files.py`), built in memory once at
+     Start and stamped with a unique id per upload; nothing is written to disk. Its user class sets `file_kind`,
+     `default_file_mb` and `default_files_per_batch` so they're built before users start. Every test of a Stackboard list
      page (cursor paging, search box) subclasses `TableUser` from `common/table.py` (`table-rows`,
      `table-max-pages`, `table-search-terms`, …, and `show()` / `show_next_page()` / `show_search()`); it sets its
      query, result field, `orderBy` and default search texts, and writes its tasks (tabs, filters). Share a field
      only when it means the same thing for every test that reads it.
+   - **List the fields a test reads** in its config file (`FORM_FIELDS = ["table-"]` in `_config.py`), and set
+     `form_fields = FORM_FIELDS` on its user class. Each entry is a field name or the start of one, in any spelling
+     (`table-`, `table-rows`, `tableRows` as in the page's HTML). The dashboard then shows only those
+     fields, plus `rata-token` on top, when the class is ticked (`common/dashboard.py`). A field no test lists
+     always shows.
 5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch) and then stays idle. Never loop
    forever by default: a 10-minute run with an endless loop created many times the planned data in the reference
    test. Make repeating an explicit option.
@@ -66,14 +75,17 @@ Collect these facts (the context form asks for them); most can't be read from th
 10. **Stop means stop:** kill work the user started (e.g. a gevent pool) in `on_stop`.
 11. **Name rows by step** (`1 …`, `2 …`) so the results read in order. Add one summary row per user action
     (e.g. a batch) if that's what the user experiences; don't add a row per request that doubles the totals.
-12. **Test data is labelled** with its own resource key / name prefix so it can be found and deleted.
+12. **Test data is labelled** with its own resource key / name prefix so it can be found and deleted. Tests never
+    delete it themselves: they list it for a person to review and delete. Uploads are listed automatically
+    (`common/upload.py` → `common/test_data.py`: the dashboard's **Test data** tab and CSV, with each file's asset id
+    and storage key). A test that creates other data adds its own rows the same way.
 13. **Send credentials only where needed:** the token goes to the gateway, never to storage or a proxy.
 14. **Works next to the other tests.** The VM loads every test at once (`locust -f tests/ --class-picker`, see
     `vm/README.md`), so:
     - only `locustfile.py` may be a plain name: any other `.py` file under `tests/` starts with `_`
-      (`_dryrun_test.py`, `_order_list.py`), or Locust imports it as a test;
-    - a test's helper file is named after its folder (`_order_list.py`, never a generic `_helpers.py`): Python
-      imports each module name once, so two tests with a `_helpers.py` would silently share the first one loaded;
+      (`_dryrun_test.py`, `_config.py`), or Locust imports it as a test;
+    - every test's config file is `_config.py`, loaded with `load_config(__file__)` (rule 1), never imported by
+      name;
     - the user class is named after the test folder in PascalCase plus `User` (`stl-presign-upload` →
       `StlPresignUploadUser`): it is the name shown in the dashboard picker, and it stays unique;
     - custom parameter names don't clash with another test's: the test's prefix (rule 4) keeps them apart, and

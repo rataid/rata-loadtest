@@ -8,7 +8,8 @@ Each Locust user does what Stackboard does for every file:
 3. `createAssetFromKey` (GraphQL, gateway → `base`)
 
 A user uploads one batch of files, 3 at a time (same as Stackboard), and then stays idle.
-The files are random bytes, not real STL. That's enough for the upload path, but there's no 3D preview.
+Each file is a real binary STL (a mesh that opens in a 3D viewer), built in memory at Start in the size you set, with a
+unique id in its header so no two uploads are the same file (`common/files.py`).
 
 The upload always goes through the proxy. If the backend returns a `*.linodeobjects.com` address
 (sandbox does, until the backend PR is merged), the script sends it to the proxy the same way the frontend does.
@@ -125,8 +126,23 @@ Everything uses resource key `loadtest_presign|file_asset_id`:
 - **Bucket:** files are under `loadtest-presign/file/...` in `assets-dynamic-dev`.
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
-Nothing is deleted automatically. All three cases together leave about 36 GB, so clean up afterwards: count the
-objects under the prefix and the asset rows with that resource key, then delete both.
+Nothing is deleted automatically. All three cases together leave about 36 GB, so clean up afterwards.
+
+**What to delete:** the dashboard lists every file the test put in storage.
+- **Test data** tab: one row per file, newest first (the last 500).
+- **Download Data → Download test data CSV**: all of them, since Locust last started. Download it after each run
+  and save it with the results: the list is kept in memory and is empty again after a Locust restart.
+
+Each row has the storage key, the size, and the asset id:
+
+| Asset row | What exists | How to delete it |
+|---|---|---|
+| `created` | the file in the bucket and its asset row | `deleteAssets(ids: [...])` on the gateway with the asset ids: it deletes both the row and the file. Run it by hand (e.g. a GraphQL client with a sandbox token), in chunks of about 50 ids |
+| `missing (step 3 failed)` | only the file in the bucket | delete the storage key in `assets-dynamic-dev` directly (someone with bucket access, e.g. SRE) |
+
+Files from a run whose CSV was lost can still be found by their resource key (`assets` query with
+`where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket prefix
+`loadtest-presign/`.
 
 Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `results/2026-11-24/`).
 

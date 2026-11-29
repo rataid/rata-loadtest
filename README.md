@@ -15,7 +15,10 @@ rata-loadtest/
 │   └── dryrun.ps1/.sh     run a test's dry run (fake server, no network)
 ├── common/                code shared by every test: the token field, GraphQL and failure helpers;
 │                          upload.py for file upload tests (upload-* fields and the presign upload steps);
-│                          table.py for list page tests (table-* fields, paging and search)
+│                          files.py builds their test files (stl, pdf, png) in memory;
+│                          table.py for list page tests (table-* fields, paging and search);
+│                          dashboard.py shows only the ticked tests' custom parameters;
+│                          test_data.py lists the test data created (Test data tab, CSV) for cleanup
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
 ├── .claude/skills/
@@ -26,7 +29,7 @@ rata-loadtest/
     └── <test-name>/
         ├── CONTEXT.md       what to test and why (filled-in form)
         ├── locustfile.py    the test: only the flow (user class, tasks, steps)
-        ├── _<test_name>.py  its settings, queries, timeouts and helpers
+        ├── _config.py       what makes it this test: query, filters, file type, defaults, FORM_FIELDS
         ├── _dryrun_test.py  checks the test against a fake server (tests that write data)
         ├── README.md        how to run it, what to watch, report template
         └── results/         one report per real run

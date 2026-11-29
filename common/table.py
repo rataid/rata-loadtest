@@ -35,8 +35,9 @@ _totals_logged = set()
 
 @events.init_command_line_parser.add_listener
 def _table_fields(parser):
-    parser.add_argument("--table-rows", type=int, default=10,
-                        help="Table tests, optional: rows per page: 5, 10, 20, 50 or 100 (Stackboard default 10)")
+    # choices: the dashboard shows a dropdown with Stackboard's page sizes.
+    parser.add_argument("--table-rows", type=int, default=10, choices=[5, 10, 20, 50, 100],
+                        help="Table tests, optional: rows per page (Stackboard default 10)")
     parser.add_argument("--table-actions-per-user", type=int, default=20,
                         help="Table tests, optional: actions each user does, then it stays idle (0 = repeat until stopped)")
     # Float defaults on purpose: the dashboard converts what you type with the type of the default.
@@ -62,6 +63,7 @@ class TableUser(HttpUser):
     """
 
     abstract = True  # not a test by itself
+    form_fields = ["table_"]  # fallback; each test sets its own from FORM_FIELDS in its config file
 
     query = ""              # the GraphQL query, copied from Stackboard
     field = ""              # its result field, e.g. "filteredOrders"
