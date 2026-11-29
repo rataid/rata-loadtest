@@ -33,28 +33,37 @@ The upload always goes through the proxy. If the backend returns a `*.linodeobje
 | Parameter | Value | Meaning |
 |---|---|---|
 | `rata-token` | your token | Bearer token for the GraphQL calls |
-| `upload-file-mb` | 0 = 16 MB | Size of each file in MB. Set it per case (see table) |
-| `upload-files-per-batch` | 0 = 60 | Files in one batch (one Design Export drop) |
+| `upload-file-mb` | 0 = 15 MB | Size of each file in MB. Set it per case (see table) |
+| `upload-files-per-batch` | 0 = 25 | Files in one batch (one patient's Design Export drop). Set it per case |
 | `upload-batches-per-user` | 1 | Batches each user uploads, then it stays idle. 0 = repeat until stopped |
 | `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
 | `upload-wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
 
-`0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 16 MB and 60 files.
+`0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 15 MB and 25 files (case A).
 
-With `upload-batches-per-user` 1, every user uploads its 60 files once. When the requests per second drop to 0, everyone is done: press **Stop**.
+With `upload-batches-per-user` 1, every user uploads its batch once. When the requests per second drop to 0, everyone is done: press **Stop**.
 
 ## Cases
 
-Split as Kin suggested: many users with small files, and large files on their own.
+From the end users (Rt. Export / Design Export, November 2026):
+- 1–2 people upload design exports; each uploads up to 3 patients at the same time.
+- A patient's upload has about 25 files on average (new aligners usually 11–42, refinements 6–8, retainers 1–2),
+  up to 160. Files are about 15 MB.
+- About 50 patients a day per person. Dynamic and manufacture patients use the same upload (same page and resource
+  key in Stackboard), so this one test covers both.
 
-| Case | Users | Ramp up | `upload-file-mb` | Checks | Data uploaded |
-|---|---|---|---|---|---|
-| A. Many users at once | 20 | 2/s | 1 | Proxy and `base` with 20 users together | about 1.2 GB |
-| B. Large files | 1 | 1/s | 16 | 16 MB files pass the proxy; time per file | about 1 GB |
-| C. Full case | 5, then 10, then 20 | 1/s | 16 | The real situation | about 5 GB, 10 GB, 19 GB |
+One Locust user is one patient's drop, so one person with 3 patients at once is 3 users.
 
-For C, run 5 users first, then 10, then 20, so you can see where it starts to break.
+| Case | Situation | Users | Ramp up | `upload-files-per-batch` | `upload-file-mb` | Data uploaded |
+|---|---|---|---|---|---|---|
+| A. Normal | 1 person, 3 patients at once | 3 | 3/s | 25 (or 0) | 15 (or 0) | 75 files, about 1.1 GB |
+| B. Busy | 2 people, 3 patients each | 6 | 6/s | 60 | 15 | 360 files, about 5.3 GB |
+| C. Worst | 2 people, 3 of the largest patients each | 6 | 6/s | 160 | 15 | 960 files, about 14 GB |
+
+Run them in order and stop if one fails: B only after A passes, C only after B.
+To find how far above real use the setup goes, B can be repeated with more users (e.g. 12, then 20), only if agreed
+with the team: it is beyond what the users do and uploads more data.
 Write down the start and end time of every case.
 
 ## What to read in Locust
@@ -64,7 +73,7 @@ Write down the start and end time of every case.
 | `1 generatePresignedUploadUrl` | Backend call that gives the upload link | Fast, no failures |
 | `2 PUT proxy (… MB)` | The upload itself, through the proxy | 0 failures |
 | `3 createAssetFromKey` | Backend call that records the asset | Fast, no failures |
-| `batch of 60 files` | One whole drop: the time a designer waits | 0 failures; time stays steady as users increase |
+| `batch of … files` | One whole drop: the time a designer waits | 0 failures; time stays steady as users increase |
 
 - A batch counts as failed when any of its files failed. In the real app such a batch is not handed to Design Export at all, so this row is the one that matters most.
 - Read the rows, not the **Aggregated** line: it also counts the batch rows.
@@ -118,7 +127,7 @@ same Locust version as the VM.
 
 A local run is only for checking that the token, the settings and the three steps work. Use small values:
 1 user, `upload-file-mb` 1, `upload-files-per-batch` 3. It uploads 3 real test files to sandbox.
-Don't run the real cases from a laptop: the 16 MB uploads would measure your internet, not the server.
+Don't run the real cases from a laptop: the 15 MB uploads would measure your internet, not the server.
 
 ## After the test
 
@@ -126,7 +135,7 @@ Everything uses resource key `loadtest_presign|file_asset_id`:
 - **Bucket:** files are under `loadtest-presign/file/...` in `assets-dynamic-dev`.
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
-Nothing is deleted automatically. All three cases together leave about 36 GB, so clean up afterwards.
+Nothing is deleted automatically. All three cases together leave about 20 GB (1,395 files), so clean up afterwards.
 
 **What to delete:** the dashboard lists every file the test put in storage.
 - **Test data** tab: one row per file, newest first (the last 500).
@@ -148,8 +157,8 @@ Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `
 
 ## Report template
 
-| Case | Users | File size | Files uploaded | Failed files | Failed batches | Time per batch (p95) | Proxy (CPU / memory) | `base` | Notes |
-|---|---|---|---|---|---|---|---|---|---|
-| A | 20 | 1 MB | | | | | | | |
-| B | 1 | 16 MB | | | | | | | |
-| C | 5 / 10 / 20 | 16 MB | | | | | | | |
+| Case | Users | Files per batch | File size | Files uploaded | Failed files | Failed batches | Time per batch (p95) | Proxy (CPU / memory) | `base` | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A | 3 | 25 | 15 MB | | | | | | | |
+| B | 6 | 60 | 15 MB | | | | | | | |
+| C | 6 | 160 | 15 MB | | | | | | | |

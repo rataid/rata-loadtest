@@ -4,7 +4,7 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
 
 ## 1. Goal
 
-- **Question this test answers:** Can designers upload Design Export STL batches (60 × 16 MB) at the same time
+- **Question this test answers:** Can designers upload Design Export STL batches (about 25, up to 160 files of 15 MB, up to 6 at once) at the same time
   through presigned URLs and the Linode assets proxy, without failures, and without load on `base`?
 - **Why now:** batches of 60 × 16 MB through the API (`base`) returned 502. STL uploads were moved to presigned URLs.
 - **Ticket / PR:** stackboard #770 (frontend), rata-dynamic #965 (backend)
@@ -39,15 +39,16 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
 
 | Item | Value | Source |
 |---|---|---|
-| Users at the same time (peak) | 20 (about 80 aligner design users in production; peak still to confirm) | Kin (from roles); Mbak Elita (PM) to confirm |
-| Actions per user | 60 files per batch, 1 batch | Lead (design export estimate) |
+| Users at the same time (peak) | 1–2 people doing Rt. Export, each with up to 3 patients uploading at once: 3–6 Locust users (1 user = 1 patient's drop) | End users, Nov 2026 (Mbak Elita, Mbak Helvira) |
+| Actions per user | 1 batch of about 25 files (average); new aligners usually 11–42, refinements 6–8, retainers 1–2; up to 160 | Mbak Elita's sheet "Monitor Number of Set (Not Include OC)", files uploaded per upload |
 | Parallel requests per user | 3 | Stackboard code (`PRESIGN_CONCURRENCY`) |
-| Payload size | 16 MB per file (about 15–16 MB real) | Team |
+| Payload size | 15 MB per file | Mbak Elita |
 | Think time between actions | 10 s between batches (only matters with more than 1 batch) | Kin |
-| Repeat per user | once | Real use: one drop per designer |
+| Repeat per user | once | Real use: one drop per patient |
+| Per day | about 50 patients per person (about 30–35 Dynamic, 15–20 manufacture); same upload for both | Mbak Helvira; Stackboard code (one resource key) |
 
-- **Cases to run:** A: 20 users × 1 MB (many users at once). B: 1 user × 16 MB (large files). C: 5 → 10 → 20 users
-  × 16 MB (full case).
+- **Cases to run:** A: 3 users × 25 files (normal). B: 6 users × 60 files (busy). C: 6 users × 160 files (worst).
+  All 15 MB. Earlier estimate (20 users, 60 × 16 MB) replaced by the end users' numbers above.
 
 ## 4. Environment and limits
 

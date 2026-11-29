@@ -37,7 +37,7 @@ class StlPresignUploadUser(HttpUser):
     default_files_per_batch = config.DEFAULT_FILES_PER_BATCH
 
     def on_start(self):
-        # The upload-* fields, with 0 replaced by this test's defaults (60 files of 16 MB).
+        # The upload-* fields, with 0 replaced by this test's defaults (25 files of 15 MB, see _config.py).
         self.upload = upload_settings(self.environment.parsed_options,
                                       self.default_file_mb, self.default_files_per_batch)
         self.batches_done = 0

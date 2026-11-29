@@ -20,9 +20,10 @@ RESOURCE_KEY = "loadtest_presign|file_asset_id"
 # rata-token); a prefix covers every field starting with it (see common/dashboard.py).
 FORM_FIELDS = ["upload-"]  # every upload-* field; single fields also work: "upload-file-mb" or "uploadFileMb"
 
-# Used when upload-file-mb / upload-files-per-batch are left at 0: one Design Export drop of 60 files of 16 MB.
-DEFAULT_FILE_MB = 16.0
-DEFAULT_FILES_PER_BATCH = 60
+# Used when upload-file-mb / upload-files-per-batch are left at 0: a normal Design Export drop, 25 files of 15 MB
+# (end users, Nov 2026: about 25 files per upload on average, up to 160; about 15 MB per file). See the README cases.
+DEFAULT_FILE_MB = 15.0
+DEFAULT_FILES_PER_BATCH = 25
 
 IDLE_SECONDS = 5
 
