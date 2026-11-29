@@ -1,6 +1,6 @@
 """
 Dashboard tweak: under "Custom parameters", show only the fields the ticked user classes use, with the fields every
-test uses (rata-token) on top.
+test uses (rata-token, run-by) on top.
 
 Locust has no option for this, so a small script is added to the dashboard's start page (Locust's documented way to
 extend the web UI: a listener on `events.init` that hooks into `environment.web_ui.app`; Locust's own files are not
@@ -15,7 +15,7 @@ that up:
     class OrderListUser(TableUser):
         form_fields = FORM_FIELDS
 
-A field no class claims (rata-token) is always shown, first.
+A field no class claims (rata-token, run-by) is always shown, first.
 
 The script depends on how Locust's dashboard page is built (checked with Locust 2.47.0). If it can't find what it
 expects, it changes nothing and every field shows, as without it. After a Locust upgrade, check the start form once.

@@ -69,7 +69,8 @@ docker compose -f vm/docker-compose.local.yml down -v
 | Stop it | `docker compose down` |
 
 The dashboard's **Test data** tab and CSV (what the tests uploaded, for cleanup) are kept in memory: after a restart
-they start empty. Testers download the CSV after each run.
+they start empty. Testers download the CSV after each run. The same goes for the top bar's "Last run" (who ran what);
+a running test is never cut off by a restart (see above), so the "Load test running" bar is always right.
 
 Don't put tokens in the compose file or the environment: values given at startup can be read in the dashboard
 page source. Testers type their token into the start form for each run.

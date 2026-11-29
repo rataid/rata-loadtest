@@ -7,6 +7,7 @@ the import path. This folder is outside tests/, so Locust never loads it as a te
 
 Importing it adds the shared form fields once, however many tests import it:
   --rata-token   sandbox Stackboard token, typed into the form for each run
+  --run-by       your name, shown on the dashboard's "Load test running" banner (common/run_status.py)
 
 File upload tests also import common.upload (the upload-* fields and the presigned upload steps), and list page
 tests common.table (the table-* fields, paging and search). They aren't imported here, so their fields only
@@ -14,6 +15,7 @@ appear when such a test is loaded.
 """
 
 from common import dashboard  # noqa: F401  (adds the custom parameter filter to the dashboard)
+from common import run_status  # noqa: F401  (adds the run-by field, the "Load test running" banner, Stop check)
 from common import test_data  # noqa: F401  (adds the "Test data" tab and CSV to the dashboard)
 from common.auth import auth_headers, report_missing_token, token
 from common.http import failure_reason, gql_post, short_body

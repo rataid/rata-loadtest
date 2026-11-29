@@ -16,33 +16,32 @@ The upload always goes through the proxy. If the backend returns a `*.linodeobje
 
 ## Before the test
 
-- **Script:** on the Locust VM set up as in [vm/README.md](../../vm/README.md), `master` is loaded by itself.
-- **Only this test should run.** Under **User classes** on the start form, tick only `StlPresignUploadUser`.
-- **Where Locust runs:** a Docker container on a VM in Singapore, the same region as the Linode bucket (confirmed by SRE, 2026-11-20). It calls the public gateway and proxy, the same path as a browser. A small VM can still be the bottleneck: if uploads are slow but the proxy is calm in Grafana, check the VM's CPU and network.
-- **Time slot:** agree on one with Kin (and anyone else load testing sandbox), so results don't mix.
-- **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. Get it right before the test, because it expires. Type it into the Locust form only. Never put it in chat, in files, or in the Docker command or environment: values given at startup can be read in the dashboard page source.
+Follow [Run a test on the VM](../../README.md#run-a-test-on-the-vm) (sandbox free, token, start form, after the run).
+For this test:
+- **User class:** `StlPresignUploadUser`.
+- **Data:** every case leaves files in the sandbox bucket (see the cases below): check the team is fine with the
+  amount before running B and C.
 
 ## Start a case in the Locust dashboard
 
-- **Host:** `https://gateway-sandbox-dynamic.rata.id` (type it in; the script has no default host).
-- **Number of users / Ramp up:** see the table below.
-- **Custom parameters:** this test reads only `rata-token` and the `upload-*` fields (help text starts with
-  "Upload tests"; shared with any other upload test, see `common/upload.py`). The form also shows the other tests'
-  fields, which don't affect it.
+- **Number of users / Ramp up:** see the cases below.
+- **Custom parameters:** besides the shared `rata-token` and `run-by`, this test reads the `upload-*` fields (help
+  text starts with "Upload tests"; shared with any other upload test, see `common/upload.py`).
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `rata-token` | your token | Bearer token for the GraphQL calls |
 | `upload-file-mb` | 0 = 15 MB | Size of each file in MB. Set it per case (see table) |
 | `upload-files-per-batch` | 0 = 25 | Files in one batch (one patient's Design Export drop). Set it per case |
 | `upload-batches-per-user` | 1 | Batches each user uploads, then it stays idle. 0 = repeat until stopped |
 | `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
 | `upload-wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
+| `upload-destination` | `load-test` | Bucket folder for the test files. Leave as is; empty = the backend's folder for the resource key (`loadtest-presign/file/`) |
 
 `0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 15 MB and 25 files (case A).
 
-With `upload-batches-per-user` 1, every user uploads its batch once. When the requests per second drop to 0, everyone is done: press **Stop**.
+With `upload-batches-per-user` 1, every user uploads its batch once and then idles. When the requests per second drop
+to 0, everyone is done: press **Stop**.
 
 ## Cases
 
@@ -79,6 +78,9 @@ Write down the start and end time of every case.
 - Read the rows, not the **Aggregated** line: it also counts the batch rows.
 - If row 2 says `direct to Linode` instead of `proxy`, the `upload-proxy-endpoint` field was empty and the proxy was not tested.
 - Check the **Failures** tab for the reasons, and download the report (Download Data) after each case.
+- Locust runs on a VM in Singapore, the same region as the Linode bucket (confirmed by SRE, 2026-11-20), and calls
+  the public gateway and proxy like a browser. A small VM can still be the bottleneck: if uploads are slow but the
+  proxy is calm in Grafana, check the VM's CPU and network.
 
 ### Failures and what they mean
 
@@ -131,8 +133,8 @@ Don't run the real cases from a laptop: the 15 MB uploads would measure your int
 
 ## After the test
 
-Everything uses resource key `loadtest_presign|file_asset_id`:
-- **Bucket:** files are under `loadtest-presign/file/...` in `assets-dynamic-dev`.
+- **Bucket:** files are in the `upload-destination` folder, `load-test/...` by default, in `assets-dynamic-dev`
+  (runs before that field existed, or with it empty: `loadtest-presign/file/...`).
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
 Nothing is deleted automatically. All three cases together leave about 20 GB (1,395 files), so clean up afterwards.
@@ -150,8 +152,8 @@ Each row has the storage key, the size, and the asset id:
 | `missing (step 3 failed)` | only the file in the bucket | delete the storage key in `assets-dynamic-dev` directly (someone with bucket access, e.g. SRE) |
 
 Files from a run whose CSV was lost can still be found by their resource key (`assets` query with
-`where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket prefix
-`loadtest-presign/`.
+`where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket folder `load-test/` (shared
+by every upload test) or `loadtest-presign/`.
 
 Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `results/2026-11-24/`).
 

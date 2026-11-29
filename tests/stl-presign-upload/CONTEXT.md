@@ -64,10 +64,11 @@ Filled-in example of `tests/_template/CONTEXT.md`. The script and README in this
 
 - **Label / prefix for created data:** resource key `loadtest_presign|file_asset_id`; file names start with
   `loadtest-`
-- **What the test creates:** one bucket object and one asset row per file. A: about 1.2 GB, B: about 1 GB,
-  C: about 5 + 10 + 19 GB.
-- **How to clean up:** bucket prefix `loadtest-presign/file/` in `assets-dynamic-dev`; asset rows with resource key
-  `loadtest_presign|file_asset_id`.
+- **What the test creates:** one bucket object and one asset row per file. A: about 1.1 GB, B: about 5.3 GB,
+  C: about 14 GB.
+- **How to clean up:** bucket folder `load-test/` in `assets-dynamic-dev` (the `upload-destination` field; earlier
+  runs `loadtest-presign/file/`); asset rows with resource key `loadtest_presign|file_asset_id`. Listed on the
+  dashboard's Test data tab and CSV for a person to delete.
 
 ## 6. Pass / fail
 

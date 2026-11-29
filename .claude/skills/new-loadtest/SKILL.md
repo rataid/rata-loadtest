@@ -22,7 +22,8 @@ Before writing anything, read:
   - `upload.py` + `files.py` (presigned file uploads, the `upload-*` fields, real STL/PDF/PNG/bin files);
   - `table.py` (Stackboard list pages, `TableUser`, the `table-*` fields);
   - `test_data.py` (the dashboard's **Test data** tab: data the test created, listed for a person to delete);
-  - `dashboard.py` (shows only the ticked class's fields; Start needs exactly one ticked class).
+  - `dashboard.py` (shows only the ticked class's fields; Start needs exactly one ticked class);
+  - `run_status.py` (the required `run-by` field, the "Load test running" bar, a confirm before Stop).
 - The reference test closest to the new one:
   - **writes data / uploads files:** `tests/stl-presign-upload/` (`CONTEXT.md`, `_config.py`, `locustfile.py`,
     `README.md`, `_dryrun_test.py`);
@@ -85,7 +86,7 @@ If a number is unknown, write "unknown" and who could answer (the PM or the user
   resource key or a `loadtest-` name prefix). Tests never delete it: it is listed on the dashboard's Test data tab
   for a person to delete (CLAUDE.md rule 12). Estimate the volume per case.
 - What counts as a pass, and which services to watch in Grafana.
-- Who reviews the script, and who to agree the time slot with.
+- Who reviews the script.
 
 ## 2. Write CONTEXT.md and confirm
 
@@ -137,11 +138,11 @@ In `tests/<name>/`, following `CLAUDE.md` and the reference:
 
 **`README.md`**: same sections as the reference closest to it:
 - what the test does and the requests (a table of rows);
-- before the test: VM, tick only this class under **User classes** (Start refuses more than one), time slot,
-  token;
-- start form: Host, users, ramp up, **Run time** (a cap a bit longer than the case should take) and **Profile**
-  (e.g. `<name>-caseA-<date>`, so the downloaded report says which run it is), and the settings table with
-  defaults (shared fields: say which ones the test reads);
+- before the test: link to the root README's "Run a test on the VM" (sandbox free, token, `run-by`, start form,
+  Run time / Profile, after the run) instead of repeating it, then only what is specific to this test (its user
+  class, a token from a particular account, the data it leaves);
+- start form: users and ramp up per case, a suitable **Run time** cap, and the settings table of the test's own
+  fields with defaults (shared fields: say which ones the test reads);
 - the cases, with where the numbers come from and the data volume per case;
 - how to read each row, and a table of failures and their causes;
 - what to watch in Grafana; local rehearsal; after the test (the Test data tab and CSV, how to delete each kind of
@@ -173,7 +174,7 @@ Windows Git Bash, prefix `docker` commands with `MSYS_NO_PATHCONV=1` so paths ar
    rata-locust-check -p 18089:8089 -v "<repo>:/r" -w /r locustio/locust:<VM version> -f tests --class-picker`),
    and confirm:
    - every setting of the test appears under Custom parameters;
-   - with only the new class ticked, only its fields and `rata-token` show (open the page in a browser, or ask the
+   - with only the new class ticked, only its fields, `rata-token` and `run-by` show (open the page in a browser, or ask the
      user to);
    - a read-only test against a fake local server, if quick to set up: 0 failures with a few users.
    Then `docker stop rata-locust-check`. If Docker isn't running, ask the user to start it.

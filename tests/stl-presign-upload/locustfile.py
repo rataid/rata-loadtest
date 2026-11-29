@@ -84,5 +84,6 @@ class StlPresignUploadUser(HttpUser):
             resource_key=config.RESOURCE_KEY,
             size_mb=self.upload.file_mb,
             proxy_endpoint=self.upload.proxy_endpoint,
+            destination=self.upload.destination,
             test="stl-presign-upload",
         )

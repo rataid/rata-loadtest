@@ -43,7 +43,7 @@ Collect these facts (the context form asks for them); most can't be read from th
      together on the form;
    - help text: starts with the test name and whether it must be filled in, e.g.
      `help="Order list, optional: rows per page ..."`. The dashboard shows it next to the field name. Give every
-     field a working default so only Host and `rata-token` are required; say `required` only when there is none.
+     field a working default so only Host, `rata-token` and `run-by` are required; say `required` only when there is none.
    - **Shared fields for one kind of test.** Tests that do the same kind of work share one set of fields and the
      code behind them in `common/`, instead of each adding its own copy. Today: every presigned file upload test
      uses `common/upload.py` (`upload-file-mb`, `upload-files-per-batch`, …, and `upload_file()` for the 3 steps).
@@ -59,7 +59,7 @@ Collect these facts (the context form asks for them); most can't be read from th
    - **List the fields a test reads** in its config file (`FORM_FIELDS = ["table-"]` in `_config.py`), and set
      `form_fields = FORM_FIELDS` on its user class. Each entry is a field name or the start of one, in any spelling
      (`table-`, `table-rows`, `tableRows` as in the page's HTML). The dashboard then shows only those
-     fields, plus `rata-token` on top, when the class is ticked (`common/dashboard.py`). A field no test lists
+     fields, plus `rata-token` and `run-by` on top, when the class is ticked (`common/dashboard.py`). A field no test lists
      always shows.
 5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch) and then stays idle. Never loop
    forever by default: a 10-minute run with an endless loop created many times the planned data in the reference
@@ -78,7 +78,8 @@ Collect these facts (the context form asks for them); most can't be read from th
 12. **Test data is labelled** with its own resource key / name prefix so it can be found and deleted. Tests never
     delete it themselves: they list it for a person to review and delete. Uploads are listed automatically
     (`common/upload.py` → `common/test_data.py`: the dashboard's **Test data** tab and CSV, with each file's asset id
-    and storage key). A test that creates other data adds its own rows the same way.
+    and storage key). A test that creates other data adds its own rows the same way. Uploaded files go to the
+    bucket folder in the shared `upload-destination` field (`load-test` by default), apart from real files.
 13. **Send credentials only where needed:** the token goes to the gateway, never to storage or a proxy.
 14. **Works next to the other tests.** The VM loads every test at once (`locust -f tests/ --class-picker`, see
     `vm/README.md`), so:
@@ -100,7 +101,9 @@ Collect these facts (the context form asks for them); most can't be read from th
 
 Copy the structure of `tests/stl-presign-upload/README.md`:
 - what the test does and which requests it sends;
-- before the test (script on the VM, `--class-picker`, time slot, token);
+- before the test: a link to the root README's "Run a test on the VM" (sandbox free, token, start form, after the
+  run; don't repeat those steps), then only what is specific to this test (its user class, a token from a
+  particular account, data it leaves);
 - dashboard settings table and the cases (users, ramp up, values, expected data volume);
 - how to read each row, and a table of failures and their causes;
 - what to watch in Grafana;

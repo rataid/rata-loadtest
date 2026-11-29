@@ -39,7 +39,8 @@ def serve(port, mode, lifetime, put_delay):
 
     state = {"running": 0, "max": 0, "puts": 0, "presign": 0, "assets": 0, "gql": 0,
              "auth_on_put": 0, "auth_missing_on_gql": 0, "ctype": [],
-             "put_path_ok": 0, "put_query_ok": 0, "put_valid_stl": 0, "put_sizes": [], "put_headers": []}
+             "put_path_ok": 0, "put_query_ok": 0, "put_valid_stl": 0, "put_sizes": [], "put_headers": [],
+             "destinations": []}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -75,9 +76,13 @@ def serve(port, mode, lifetime, put_delay):
             if "generatePresignedUploadUrl" in body["query"]:
                 with lock:
                     state["presign"] += 1
+                    if inp.get("destination") not in state["destinations"]:
+                        state["destinations"].append(inp.get("destination"))
                 name = inp["fileName"]
                 query = f"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=sig-{name}"
-                path = f"/loadtest-presign/file/a/b/c/{name}"
+                # Like the backend: <destination>/<random>/..., or the resource key's folder without one.
+                folder = inp.get("destination") or "loadtest-presign/file"
+                path = f"/{folder}/a/b/c/{name}"
                 if mode == "linode":
                     url = f"https://assets-dynamic-dev.sg-sin-1.linodeobjects.com{path}?{query}"
                 elif mode == "refuse":
@@ -107,7 +112,7 @@ def serve(port, mode, lifetime, put_delay):
             path, _, query = self.path.partition("?")
             name = path.rsplit("/", 1)[-1]
             with lock:
-                state["put_path_ok"] += path.startswith("/loadtest-presign/file/a/b/c/")
+                state["put_path_ok"] += "/a/b/c/" in path and not path.startswith("//")
                 state["put_query_ok"] += query == f"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=sig-{name}"
                 state["put_valid_stl"] += valid_stl
                 if len(body) not in state["put_sizes"]:
@@ -255,9 +260,10 @@ def main(only):
               crc_ok and pos == len(png) and len(zlib.decompress(idat)) == height * (1 + width * 3))
         defaults = upload_settings(types.SimpleNamespace(
             upload_file_mb=0.0, upload_files_per_batch=0, upload_batches_per_user=1, upload_parallel=3,
-            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
+            upload_wait_seconds=10.0, upload_proxy_endpoint="p", upload_destination=" /load-test/ "), 16.0, 60)
         check("upload fields left at 0 use the test's defaults",
               (defaults.file_mb, defaults.files_per_batch) == (16.0, 60), defaults)
+        check("destination is trimmed of spaces and slashes", defaults.destination == "load-test", defaults)
         typed = upload_settings(types.SimpleNamespace(
             upload_file_mb=0.5, upload_files_per_batch=4, upload_batches_per_user=1, upload_parallel=0,
             upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
@@ -291,8 +297,10 @@ def main(only):
               (r.state["auth_missing_on_gql"], r.state["auth_on_put"]) == (0, 0))
         check("file type is model/stl", r.state["ctype"] == ["model/stl"], r.state["ctype"])
         check("every upload is a valid binary STL", r.state["put_valid_stl"] == 12, r.state["put_valid_stl"])
+        check("every upload link asked for the default folder load-test",
+              r.state["destinations"] == ["load-test"], r.state["destinations"])
         check("all 12 files listed for cleanup, with asset id and storage key",
-              len(r.listed) == 12 and all(x["asset"] and x["row"] == "created" and x["key"].startswith("loadtest-presign/")
+              len(r.listed) == 12 and all(x["asset"] and x["row"] == "created" and x["key"].startswith("load-test/")
                                          and x["resource"] == "loadtest_presign|file_asset_id" for x in r.listed), r.listed[:1])
         check("every upload is unique (its own id in the STL header)",
               len(set(r.state["put_headers"])) == 12, r.state["put_headers"][:3])
@@ -383,6 +391,20 @@ def main(only):
         setup = {k: v for k, v in r.errors.items() if k.startswith("SETUP ")}
         check("shown on the results page, once per user", list(setup.values()) == [2], setup)
         check("no request sent", r.state["gql"] == 0, r.state["gql"])
+
+    @scenario
+    def destination_field():
+        """upload-destination typed, and left empty"""
+        r = run("ok", 8213, users=1, seconds=3, settings=("--upload-files-per-batch", "2",
+                                                            "--upload-destination", "load-test/run-1/"))
+        check("a typed folder is sent (without the trailing slash)",
+              r.state["destinations"] == ["load-test/run-1"], r.state["destinations"])
+        check("its files are listed under that folder",
+              len(r.listed) == 2 and all(x["key"].startswith("load-test/run-1/") for x in r.listed), r.listed[:1])
+        r = run("ok", 8214, users=1, seconds=3, settings=("--upload-files-per-batch", "2", "--upload-destination", ""))
+        check("empty: no destination sent, the backend's resource key folder is used",
+              r.state["destinations"] == [None] and all(x["key"].startswith("loadtest-presign/file/") for x in r.listed),
+              (r.state["destinations"], r.listed[:1]))
 
     @scenario
     def stop():

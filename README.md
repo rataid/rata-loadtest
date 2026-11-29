@@ -45,7 +45,8 @@ behavior: `.ps1` for Windows (PowerShell) and `.sh` for macOS and Linux (bash); 
 | [stl-presign-upload](tests/stl-presign-upload/README.md) | Design Export STL upload through presigned URLs and the Linode assets proxy |
 | [order-list](tests/order-list/README.md) | Order list (`filteredOrders`): open, status tabs, paging and search with many users. Read-only |
 
-All tests share one token field (`rata-token`), so with several tests loaded you type the token once.
+How to run any of them on the VM: [Run a test on the VM](#run-a-test-on-the-vm). Each test's README adds its
+cases, settings and what to watch.
 
 ## Create a new test
 
@@ -105,7 +106,37 @@ is merged; a test that doesn't load is skipped and the previous version keeps ru
 
 Only files named `locustfile.py` are tests: any other `.py` file under `tests/` must start with `_`
 (see CLAUDE.md rule 14).
-Agree on a time slot with anyone else load testing the same environment, so results don't mix.
+
+## Run a test on the VM
+
+The same steps for every test; the test's README gives the values (cases, settings) and what to watch.
+
+1. **Is sandbox free?** Open the VM's dashboard. A red bar at the top means someone's test is running (whose, since
+   when, until when): wait, and don't stop it. Load test sandbox only from this VM; if you need to test from
+   anywhere else, or during a deploy, tell the team first, so results don't mix.
+2. **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. Get it just before
+   the test, because it expires (a test may need a particular account; its README says so). Type it only into the
+   Locust form; never in chat, files, or the Docker command or environment (values given at startup can be read in
+   the dashboard page source).
+3. **Start form:**
+   - **User classes:** tick only the test's class (Start refuses more than one). The custom parameters then show
+     only that test's fields, with the shared ones on top.
+   - **Number of users / Ramp up:** from the case in the test's README.
+   - **Host:** `https://gateway-sandbox-dynamic.rata.id` (the tests have no default host).
+   - **`rata-token`:** your token. **`run-by`:** your name, required: the red bar shows it to everyone while your
+     test runs, and Stop asks before stopping someone's run (`common/run_status.py`).
+   - The test's own fields: see its README. Leave a field at its default unless the case says otherwise.
+   - **Advanced options:** **Run time**, a cap a bit longer than the case should take (e.g. `15m`), so the test
+     stops by itself if you step away. **Profile**, a name for the run (e.g. `stl-caseA-2026-11-29`), shown in the
+     downloaded report.
+   - Press **Start** and note the time.
+4. **During the run:** watch the rows and the **Failures** tab (the test's README says what each means) and Grafana.
+   Each user does a fixed amount of work and then idles, and Locust doesn't stop by itself when everyone is idle:
+   when requests per second drop to 0, press **Stop** (or Run time stops it).
+5. **After the run:** in **Download Data**, download the report, and the test data CSV if the test created data (the
+   **Test data** tab; it is lost when Locust restarts). Take the Grafana screenshots, and save everything in the
+   test's `results/<date>/` with the report template filled in. Hand the test data CSV to whoever deletes it (the
+   test's README, "After the test").
 
 ## Rules
 

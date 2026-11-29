@@ -25,32 +25,28 @@ The four actions are tasks in the class picker (⚙ next to `OrderListUser`). Th
 
 ## Before the test
 
-- **Script:** on the Locust VM set up as in [vm/README.md](../../vm/README.md), `master` is loaded by itself.
-- **Only this test should run.** Under **User classes**, tick only `OrderListUser`.
-- **Time slot:** agree on one with Kin (and anyone else load testing sandbox), so results don't mix.
-- **Token:** on sandbox Stackboard, DevTools → Console → `localStorage.getItem('rata.token')`. Use an account
-  that can see every order status (e.g. an admin), otherwise the tabs it can't list fail. Type it into the
-  Locust form only; never into chat, files, the Docker command or environment.
+Follow [Run a test on the VM](../../README.md#run-a-test-on-the-vm) (sandbox free, token, start form, after the run).
+For this test:
+- **User class:** `OrderListUser`.
+- **Token:** from an account that can see every order status (e.g. an admin), otherwise the tabs it can't list
+  fail.
 - **Sandbox data:** the console log shows `OrderListUser: '1 open list (all)' has N rows for this token` on the first
   answer. With only a few orders the per-row cost doesn't show; note N in the report.
 
 ## Start a case in the Locust dashboard
 
-- **Host:** `https://gateway-sandbox-dynamic.rata.id` (type it in; the script has no default host).
 - **Number of users / Ramp up:** see the cases below.
-- **Custom parameters:**
+- **Custom parameters:** besides the shared `rata-token` and `run-by`:
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `rata-token` | empty | Bearer token (shared with the other tests) |
 | `table-rows` | 10 | Rows per page: 5, 10, 20, 50 or 100 (Stackboard default 10) |
 | `table-actions-per-user` | 20 | Actions per user, then it stays idle. 0 = repeat until stopped |
 | `table-think-min` / `table-think-max` | 3 / 10 | Pause between two actions of one user, in seconds (random in between) |
 | `table-max-pages` | 5 | How deep a user pages before going back to the first page |
 | `table-search-terms` | empty = `a,an,ri,08` | Comma-separated search texts. Empty uses this test's defaults (`DEFAULT_SEARCH_TERMS` in `_config.py`); type real customer names or order refs from sandbox |
 
-This test reads only `rata-token` and the `table-*` fields (help text starts with "Table tests"; shared with any
-other table test, see `common/table.py`). The form also shows the other tests' fields, which don't affect it.
+The `table-*` fields are shared with any other table test (help text starts with "Table tests", see `common/table.py`).
 
 With the defaults, one user sends 20 requests over about 2 minutes and then idles. For a steady load over a
 fixed time, set `table-actions-per-user` to 0 and use **Run time** (Advanced options), e.g. 10 minutes.
