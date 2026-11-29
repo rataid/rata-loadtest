@@ -4,11 +4,12 @@ Fill this in before generating a test. Copy this folder to `tests/<test-name>/`,
 `/new-loadtest tests/<test-name>/CONTEXT.md` in Claude Code.
 
 Write "unknown" rather than guessing: the generator will ask, and unknown numbers must come from the team.
-See `tests/stl-presign-upload/CONTEXT.md` for a filled-in example.
+Filled-in examples: `tests/stl-presign-upload/CONTEXT.md` (an upload, writes data) and
+`tests/order-list/CONTEXT.md` (a list page, read-only).
 
 ## 1. Goal
 
-- **Question this test answers:** <e.g. "Can 20 designers upload 60 × 16 MB STL files at the same time without 502?">
+- **Question this test answers:** <e.g. "Can 6 patient drops of up to 160 STL files of 15 MB upload at the same time without failures?">
 - **Why now:** <incident, release, new feature>
 - **Ticket / PR:** <links>
 
@@ -27,35 +28,44 @@ See `tests/stl-presign-upload/CONTEXT.md` for a filled-in example.
 | 2 | | | | | |
 
 - **Anything the frontend changes before sending** (host rewrites, headers, file type): <…>
+- **Kind of test:** <presigned file upload (`common/upload.py`) / Stackboard list page (`common/table.py`) / other>
+- **Writes data?** <yes: what / no, read-only>
 
 ## 3. Load model
 
-Source of each number (PM, analytics, logs, team): fill in the last column.
+Source of each number: fill in the last column. Prefer the people who do the action, or data (logs, a sheet), over
+estimates. Check what a number counts (per action, or summed per customer/order?).
 
 | Item | Value | Source |
 |---|---|---|
-| Users at the same time (peak) | | |
-| Actions per user (e.g. files per batch, requests) | | |
-| Parallel requests per user | | |
-| Payload size | | |
+| People doing this at the same time (peak) | | |
+| Actions per person at once (truly at once, or one after another?) | | |
+| Size of one action: average / usual range / maximum (e.g. files per drop, rows, requests) | | |
+| Parallel requests per action | | |
+| Payload size (e.g. MB per file) | | |
+| How often per day | | |
 | Think time between actions | | |
 | Repeat per user (once, or until stopped) | | |
 
-- **Cases to run** (small → full): <e.g. A: 20 users small files, B: 1 user large files, C: 5 → 10 → 20 users full>
+- **One Locust user is:** <e.g. one patient's drop (a person with 3 drops at once = 3 users) / one person browsing>
+- **Cases to run** (from the numbers above): <e.g. A. normal: 3 users × 25 files; B. busy: 6 users × 60 files;
+  C. worst: 6 users × 160 files. Anything beyond real use only if the team agrees>
 
 ## 4. Environment and limits
 
 - **Environment:** sandbox <change only if agreed>
 - **Base host (Locust "Host"):** <e.g. https://gateway-sandbox-dynamic.rata.id>
 - **Other hosts the test calls:** <e.g. proxy, storage>
-- **Known limits:** <body size per request, Cloudflare 100 MB, timeouts, rate limits, link expiry>
+- **Known limits:** <body size per request (sandbox proxy 30 MB), Cloudflare 100 MB, timeouts, rate limits, link
+  expiry>
 - **Auth:** <how to get a token, how long it lasts>
 
 ## 5. Test data and cleanup
 
 - **Label / prefix for created data:** <resource key, name prefix>
 - **What the test creates:** <rows, files, approx. volume per case>
-- **How to clean up:** <query / bucket prefix>
+- **How to clean up:** <who deletes it, and how: query / mutation / bucket prefix. Tests never delete their own
+  data; it is listed on the dashboard's Test data tab and CSV for a person to delete>
 
 ## 6. Pass / fail
 
