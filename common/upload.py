@@ -11,7 +11,6 @@ appear when an upload test is loaded.
   --upload-parallel           files at the same time per user
   --upload-wait-seconds       pause between two drops of one user
   --upload-proxy-endpoint     Linode assets proxy
-  --upload-destination        bucket folder for the files            empty = the backend's folder from the resource key
 
 Each test passes its own file kind (stl, pdf, png: real files built by common/files.py), MIME type, resource key
 and defaults; this module does the three steps for one file:
@@ -63,10 +62,6 @@ def _upload_fields(parser):
     parser.add_argument("--upload-proxy-endpoint", type=str, default="https://proxy-sandbox-dynamic.rata.id",
                         help="Upload tests, optional: Linode assets proxy; a *.linodeobjects.com upload link is sent "
                              "here, like the frontend does")
-    parser.add_argument("--upload-destination", type=str, default="load-test",
-                        help="Upload tests, optional: bucket folder for the test files "
-                             "(<folder>/<random>/<uuid>/<file name>); empty = the folder the backend makes from the "
-                             "test's resource key")
 
 
 def upload_settings(opts, default_file_mb, default_files_per_batch):
@@ -78,31 +73,22 @@ def upload_settings(opts, default_file_mb, default_files_per_batch):
         parallel=max(1, opts.upload_parallel),
         wait_seconds=opts.upload_wait_seconds,
         proxy_endpoint=opts.upload_proxy_endpoint,
-        destination=(getattr(opts, "upload_destination", "") or "").strip().strip("/"),
     )
 
 
-def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, size_mb, proxy_endpoint, test="",
-                destination=""):
+def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, size_mb, proxy_endpoint, test=""):
     """Upload one file the way Stackboard does (3 steps). Returns True when its asset was created.
 
     The file is a valid file of `file_kind` ("stl", "pdf", "png", "bin"; see common/files.py) of `size_mb`, with a
     unique id stamped in. Every file that reaches storage is listed on the dashboard's "Test data" tab
     (common/test_data.py), with its asset id, so someone can delete it later; `test` names the test there.
 
-    `destination` (the upload-destination field) is the bucket folder: the backend puts the file at
-    <destination>/<random>/<uuid>/<file name>, so test files stay apart from real ones. Stackboard doesn't send it;
-    it only changes the path, not the work. Empty: not sent, and the backend uses the folder from the resource key.
-
     Every step is a row in the results; a failed step is recorded there and stops this file.
     """
-    # 1. Ask the backend for an upload link (in the destination folder, when one is set).
-    upload_input = {"resourceKey": resource_key, "fileName": file_name, "mimeType": mime_type}
-    if destination:
-        upload_input["destination"] = destination
+    # 1. Ask the backend for an upload link.
     presigned = gql_post(
         client, "1 generatePresignedUploadUrl", PRESIGN_MUTATION,
-        {"input": upload_input},
+        {"input": {"resourceKey": resource_key, "fileName": file_name, "mimeType": mime_type}},
         "generatePresignedUploadUrl", auth, GRAPHQL_TIMEOUT,
     )
     if not presigned:

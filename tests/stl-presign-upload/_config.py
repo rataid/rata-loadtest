@@ -12,9 +12,8 @@ import uuid
 # A real binary STL (a mesh that opens in a 3D viewer), built in memory at Start (common/files.py).
 FILE_KIND = "stl"
 STL_MIME_TYPE = "model/stl"
-# The asset rows get this resource key, so they can be found in the database. The files go to the bucket folder in
-# the upload-destination field (default "load-test/..."); with that field empty, the backend uses this key's folder,
-# "loadtest-presign/file/...". Nothing is deleted automatically.
+# Everything is uploaded under this resource key: files land in the bucket under "loadtest-presign/file/...", and
+# the asset rows have this key. Nothing is deleted automatically.
 RESOURCE_KEY = "loadtest_presign|file_asset_id"
 
 # The custom parameters this test reads. With StlPresignUploadUser ticked, the dashboard shows only these (and

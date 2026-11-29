@@ -36,7 +36,6 @@ For this test:
 | `upload-parallel` | 3 | Files at the same time per user (Stackboard uses 3) |
 | `upload-wait-seconds` | 10 | Pause between two batches of the same user (only matters with more than 1 batch) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
-| `upload-destination` | `load-test` | Bucket folder for the test files. Leave as is; empty = the backend's folder for the resource key (`loadtest-presign/file/`) |
 
 `0` in `upload-file-mb` or `upload-files-per-batch` means this test's default: 15 MB and 25 files (case A).
 
@@ -133,8 +132,8 @@ Don't run the real cases from a laptop: the 15 MB uploads would measure your int
 
 ## After the test
 
-- **Bucket:** files are in the `upload-destination` folder, `load-test/...` by default, in `assets-dynamic-dev`
-  (runs before that field existed, or with it empty: `loadtest-presign/file/...`).
+Everything uses resource key `loadtest_presign|file_asset_id`:
+- **Bucket:** files are under `loadtest-presign/file/...` in `assets-dynamic-dev`.
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
 Nothing is deleted automatically. All three cases together leave about 20 GB (1,395 files), so clean up afterwards.
@@ -152,8 +151,8 @@ Each row has the storage key, the size, and the asset id:
 | `missing (step 3 failed)` | only the file in the bucket | delete the storage key in `assets-dynamic-dev` directly (someone with bucket access, e.g. SRE) |
 
 Files from a run whose CSV was lost can still be found by their resource key (`assets` query with
-`where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket folder `load-test/` (shared
-by every upload test) or `loadtest-presign/`.
+`where: { resourceKey: { equals: "loadtest_presign|file_asset_id" } }`) and by the bucket prefix
+`loadtest-presign/`.
 
 Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `results/2026-11-24/`).
 

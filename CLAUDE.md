@@ -78,8 +78,7 @@ Collect these facts (the context form asks for them); most can't be read from th
 12. **Test data is labelled** with its own resource key / name prefix so it can be found and deleted. Tests never
     delete it themselves: they list it for a person to review and delete. Uploads are listed automatically
     (`common/upload.py` → `common/test_data.py`: the dashboard's **Test data** tab and CSV, with each file's asset id
-    and storage key). A test that creates other data adds its own rows the same way. Uploaded files go to the
-    bucket folder in the shared `upload-destination` field (`load-test` by default), apart from real files.
+    and storage key). A test that creates other data adds its own rows the same way.
 13. **Send credentials only where needed:** the token goes to the gateway, never to storage or a proxy.
 14. **Works next to the other tests.** The VM loads every test at once (`locust -f tests/ --class-picker`, see
     `vm/README.md`), so:
