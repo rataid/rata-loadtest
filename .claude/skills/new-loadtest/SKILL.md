@@ -24,7 +24,8 @@ Before writing anything, read:
   - `test_data.py` (the dashboard's **Test data** tab: data the test created, listed for a person to delete);
   - `dashboard.py` (shows only the ticked class's fields; Start needs exactly one ticked class);
   - `run_status.py` (the required `run-by` field, the "Load test running" bar, a confirm before Stop);
-  - `start_checks.py` (`@start_check`: refuse a Start with a reason, e.g. a value over its limit);
+  - `start_checks.py` (`@start_check`: refuse a Start with a reason, e.g. a value over its limit; number fields
+    are already checked to hold numbers);
   - `autostop.py` (the run stops by itself once every user has set `work_done`).
 - The reference test closest to the new one:
   - **writes data / uploads files:** `tests/stl-presign-upload/` (`CONTEXT.md`, `_config.py`, `locustfile.py`,
@@ -164,7 +165,9 @@ the user wants it.
 **`CONTEXT.md`** (from step 2) and **`results/.gitkeep`**.
 
 If the test needs something every test of its kind will need, put it in `common/` and update `CLAUDE.md` rule 4,
-instead of keeping it in the test. Don't change shared code's behavior for the other tests without saying so.
+instead of keeping it in the test. What you add there comes with unit tests in `unit_tests/test_<module>.py`
+(CLAUDE.md rule 14); the test's own flow doesn't get unit tests, its dry run checks it. Don't change shared code's
+behavior for the other tests without saying so.
 
 ## 5. Check
 
@@ -174,10 +177,11 @@ Windows Git Bash, prefix `docker` commands with `MSYS_NO_PATHCONV=1` so paths ar
 1. If the test has a `_dryrun_test.py`: `.\tools\dryrun.ps1 -Test <name>` or `./tools/dryrun.sh <name>` (runs
    inside the Locust image with no network). Fix the test, not the checks, until all pass. If a check itself is
    wrong, say why before changing it. Also run the other tests' dry runs if you changed anything in `common/`.
-2. **Everything together**: `.\tools\check.ps1` or `./tools/check.sh`. It checks that every test loads next to
-   the others as on the VM (the new one included, no duplicate field error), runs every dry run, and checks the
-   dashboard add-ons and the VM's supervisor. All of it must pass. If you changed anything in `common/`, add a
-   case for it to `tools/check_dashboard.py` (or to a dry run).
+2. **Everything together**: `.\tools\check.ps1` or `./tools/check.sh`. It runs the unit tests of the shared code
+   (`unit_tests/`), checks that every test loads next to the others as on the VM (the new one included, no
+   duplicate field error), runs every dry run, and checks the dashboard add-ons and the VM's supervisor. All of it
+   must pass. If you changed anything in `common/`, add unit tests for it, and a case in
+   `tools/check_dashboard.py` when it changes what the dashboard does.
 3. **Start form**: start the dashboard as on the VM (`-f tests --class-picker`, e.g. `docker run -d --rm --name
    rata-locust-check -p 18089:8089 -v "<repo>:/r" -w /r locustio/locust:<VM version> -f tests --class-picker`),
    and confirm:

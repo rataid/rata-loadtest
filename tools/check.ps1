@@ -2,8 +2,10 @@
 # Do it before you push: master goes live on the Locust VM within minutes.
 # Everything stays on 127.0.0.1 inside the container (no network): nothing reaches sandbox.
 #
-#   .\tools\check.ps1                      everything: tests load, dry runs, dashboard add-ons, VM supervisor
-#   .\tools\check.ps1 dashboard vm         only the steps whose name contains one of these words
+#   .\tools\check.ps1                      everything: unit tests, tests load, dry runs, dashboard add-ons,
+#                                          VM supervisor
+#   .\tools\check.ps1 unit                 only the steps whose name contains one of these words
+#   .\tools\check.ps1 dashboard vm
 #   .\tools\check.ps1 -Version 2.48.0      another Locust version (default: the VM's, from vm\docker-compose.yml)
 [CmdletBinding(PositionalBinding = $false)]
 param(

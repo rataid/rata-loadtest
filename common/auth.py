@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import time
 
 from locust import events
@@ -26,9 +27,7 @@ def clean_token(value):
     header value ("Bearer eyJ..."): both are dropped, so the test doesn't fail with Unauthorized for that.
     """
     value = (value or "").strip().strip("'\"").strip()
-    if value[:7].lower() == "bearer ":
-        value = value[7:].strip()
-    return value
+    return re.sub(r"^bearer(\s+|$)", "", value, flags=re.IGNORECASE)
 
 
 def token(environment):

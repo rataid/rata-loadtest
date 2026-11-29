@@ -75,6 +75,13 @@ def main():
                 upload_form(2, upload_file_mb="1500"))
         refused("upload-parallel over the limit", "upload-parallel is 300: the most is 10",
                 upload_form(2, upload_parallel="300"))
+        # Without the check, Locust answers these three with a bare server error (the form: "An unknown error").
+        refused("a number typed with a comma", 'upload-file-mb is "1,5": it must be a number, with a dot',
+                upload_form(2, upload_file_mb="1,5"))
+        refused("a decimal in a whole-number field", 'upload-parallel is "3.5": it must be a whole number',
+                upload_form(2, upload_parallel="3.5"))
+        refused("a number field left empty", "upload-wait-seconds is empty: it needs a number",
+                upload_form(2, upload_wait_seconds=""))
         c.check("a refused Start leaves no run behind", dash.status() == {"running": False}, dash.status())
 
         c.section("an upload run")

@@ -67,7 +67,9 @@ Collect these facts (the context form asks for them); most can't be read from th
      choice), refuse the Start with a reason instead of failing during the run: add a check with `@start_check`
      (`common/start_checks.py`) in the shared module the field belongs to, or in the test's `_config.py` for a
      field of its own. The form shows the reason. Don't add a `before_request` of your own. Today: exactly one
-     user class, `run-by`, the token, `upload-file-mb` at most 100 and `upload-parallel` at most 10.
+     user class, `run-by`, the token, `upload-file-mb` at most 100 and `upload-parallel` at most 10. Number fields
+     are checked before yours: Start refuses text that isn't a number (`1,5` with a comma, an empty field), so a
+     check can read them with `start.number()`.
 5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch), then sets `self.work_done = True`
    and stays idle (`TableUser` does that in `has_work()`). When every user is done, the run stops by itself
    (`common/autostop.py`). Don't end a finished user (`StopUser`): while ramping up and on every edit, Locust
@@ -106,6 +108,10 @@ Collect these facts (the context form asks for them); most can't be read from th
     - shared code lives in `common/` at the repo root (Locust docs, "How to structure your test code"). Locust is
       always started from the repo root (run-local, the dry run, the debugger and the VM), so `from common import
       ...` works; a dry run adds the repo root to `sys.path` itself;
+    - what you add to `common/` (or `vm/`) comes with unit tests in `unit_tests/test_<module>.py` (pytest): the
+      normal case, plus the cases a run can't reach cheaply (odd input, edge values, a file that can't be
+      written). Unit tests are for shared code only: a test's own flow is checked by its dry run. They don't go
+      under `tests/`, where Locust would load them as load tests;
     - no code at module level that does work (requests, file writes): importing the file must be harmless.
 
 ## README for each test
@@ -134,10 +140,11 @@ Copy the structure of `tests/stl-presign-upload/README.md`:
    Run it with `.\tools\dryrun.ps1 -Test <name>` (Windows) or `./tools/dryrun.sh <name>` (macOS/Linux): it runs
    inside the Locust image with networking off.
 2. **Run every check** with `.\tools\check.ps1` (Windows) or `./tools/check.sh` (macOS/Linux), before every
-   push: `master` goes live on the VM by itself. It checks that all tests load together as on the VM, runs every
-   dry run, and checks what `common/` adds to the dashboard (`tools/check_dashboard.py`) and the VM's supervisor
-   (`tools/check_vm.py`), all with networking off. A change in `common/` or `vm/` comes with a case for it in
-   those checks (or in a dry run).
+   push: `master` goes live on the VM by itself. It runs the unit tests (`unit_tests/`, a few seconds; `check
+   unit` runs only those), checks that all tests load together as on the VM, runs every dry run, and checks what
+   `common/` adds to the dashboard (`tools/check_dashboard.py`) and the VM's supervisor (`tools/check_vm.py`),
+   all with networking off. A change in `common/` or `vm/` comes with a unit test (rule 14), and with a case in
+   those two checks when it changes what the dashboard or the supervisor does.
 3. **Open the start form** (`.\run-local.ps1 -Test <name>` on Windows, `TEST=<name> ./run-local.sh` on
    macOS/Linux; both use the VM's Locust version) and check every setting appears.
 4. **Rehearse locally** against sandbox with 1 user and small values.

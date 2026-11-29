@@ -11,6 +11,9 @@ or directly:
 
 The fake server is this same file started in "--serve" mode in a separate
 process, so it runs without Locust's gevent patching.
+
+This checks the test's flow. The helpers it builds on (test files, settings and
+limits, failure reasons) have their own unit tests in unit_tests/.
 """
 
 import json
@@ -155,10 +158,8 @@ def main(only):
     spec = importlib.util.spec_from_file_location("locustfile_under_test", LOCUSTFILE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    from common import autostop, gql_post, short_body, test_data
-    from common.auth import clean_token, token_expiry
+    from common import autostop, test_data
     import common.upload as upload_mod
-    from common.upload import upload_settings, upload_target
     autostop.CHECK_SECONDS = 0.5  # look for "every user is done" more often than in a real run, to keep this short
     failures = []
 
@@ -235,108 +236,6 @@ def main(only):
     def scenario(fn):
         scenarios.append(fn)
         return fn
-
-    @scenario
-    def helpers():
-        """pure helper functions"""
-        import struct
-        import zlib
-        from common import files
-        for kind in ("stl", "pdf", "png", "bin"):
-            a, b = files.file_bytes(kind, 0.2), files.file_bytes(kind, 0.2)
-            slack = 50 if kind == "stl" else 1
-            check(f"{kind} test file: size as set, unique per upload",
-                  0 <= 209715 - len(a) < slack and len(a) == len(b) and a != b, (len(a), len(b)))
-        stl = files.file_bytes("stl", 0.2)
-        check("stl test file: header, triangle count and length agree",
-              len(stl) == 84 + 50 * struct.unpack("<I", stl[80:84])[0])
-        pdf = files.file_bytes("pdf", 0.2)
-        start = int(re.search(rb"startxref\n(\d+)", pdf).group(1))
-        offsets = [int(o) for o in re.findall(rb"(\d{10}) 00000 n ", pdf)]
-        check("pdf test file: header, end marker, and every xref offset points at its object",
-              pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") and pdf[start:].startswith(b"xref")
-              and all(pdf[o:].startswith(b"%d 0 obj" % (i + 1)) for i, o in enumerate(offsets)))
-        png, pos, crc_ok, idat = files.file_bytes("png", 0.2), 8, True, b""
-        while pos < len(png):
-            length, kind = struct.unpack(">I", png[pos:pos + 4])[0], png[pos + 4:pos + 8]
-            data = png[pos + 8:pos + 8 + length]
-            crc_ok &= zlib.crc32(kind + data) & 0xFFFFFFFF == struct.unpack(">I", png[pos + 8 + length:pos + 12 + length])[0]
-            if kind == b"IHDR":
-                width, height = struct.unpack(">II", data[:8])
-            idat += data if kind == b"IDAT" else b""
-            pos += 12 + length
-        check("png test file: every chunk's CRC is right and the pixels decompress to width x height",
-              crc_ok and pos == len(png) and len(zlib.decompress(idat)) == height * (1 + width * 3))
-        defaults = upload_settings(types.SimpleNamespace(
-            upload_file_mb=0.0, upload_files_per_batch=0, upload_batches_per_user=1, upload_parallel=3,
-            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
-        check("upload fields left at 0 use the test's defaults",
-              (defaults.file_mb, defaults.files_per_batch) == (16.0, 60), defaults)
-        typed = upload_settings(types.SimpleNamespace(
-            upload_file_mb=0.5, upload_files_per_batch=4, upload_batches_per_user=1, upload_parallel=0,
-            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
-        check("typed upload values win; parallel is at least 1",
-              (typed.file_mb, typed.files_per_batch, typed.parallel) == (0.5, 4, 1), typed)
-        capped = upload_settings(types.SimpleNamespace(
-            upload_file_mb=1500.0, upload_files_per_batch=4, upload_batches_per_user=1, upload_parallel=300,
-            upload_wait_seconds=10.0, upload_proxy_endpoint="p"), 16.0, 60)
-        check("file size and parallel uploads never go over their limits (100 MB, 10)",
-              (capped.file_mb, capped.parallel) == (100, 10), capped)
-
-        class FakeAnswer:  # what gql_post needs from a Locust response
-            def __init__(self, body):
-                self.status_code, self.text, self.body, self.failed = 200, "", body, None
-
-            def json(self):
-                return self.body
-
-            def failure(self, reason):
-                self.failed = reason
-
-            def success(self):
-                self.failed = False
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_exc):
-                return False
-
-        def ask(body):
-            answer = FakeAnswer(body)
-            client = types.SimpleNamespace(post=lambda *_a, **_k: answer)
-            return gql_post(client, "n", "query", {}, "items", {}, 1), answer.failed
-
-        check("an empty list is an answer, not a failure", ask({"data": {"items": []}}) == ([], False))
-        check("a null result is a failure", ask({"data": {"items": None}}) == (None, "no items in the answer"))
-
-        def jwt(claims):  # a token shaped like Stackboard's; made up, signs nothing
-            import base64
-
-            def part(data):
-                return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
-            return f"{part({'alg': 'none'})}.{part(claims)}.sig"
-
-        check("quotes and 'Bearer ' pasted along with a token are dropped",
-              (clean_token(" 'abc' "), clean_token('"Bearer abc"')) == ("abc", "abc"))
-        check("a token's expiry time is read from it; None when it has none",
-              (token_expiry(jwt({"exp": 1900000000})), token_expiry("'" + jwt({"exp": 5}) + "'"),
-               token_expiry(jwt({"sub": 1})), token_expiry("not-a-jwt"), token_expiry("a.b.c"))
-              == (1900000000.0, 5.0, None, None, None))
-        t = upload_target
-        link = "https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
-        check("Linode link is sent to the proxy, same path and query",
-              t(link, "https://proxy.test") == ("https://proxy.test/a/b/c.stl?X-Amz-Signature=s&x=1", "proxy"))
-        check("proxy with trailing slash gives no double slash",
-              t(link, "https://proxy.test/")[0] == "https://proxy.test/a/b/c.stl?X-Amz-Signature=s&x=1")
-        check("empty proxy keeps the Linode link, labelled 'direct to Linode'", t(link, "") == (link, "direct to Linode"))
-        already = "https://proxy-sandbox-dynamic.rata.id/a/b/c.stl?X-Amz-Signature=s"
-        check("a link that is already the proxy is kept", t(already, "https://proxy.test") == (already, "proxy"))
-        xml = "<Error><Code>AccessDenied</Code><RequestId>tx123</RequestId></Error>"
-        check("storage error is summarised as its code (no request id)", short_body(xml) == "AccessDenied")
-        check("error page is summarised as its title",
-              short_body("<html><head><title>413 Request Entity Too Large</title></head></html>")
-              == "413 Request Entity Too Large")
 
     @scenario
     def one_batch():

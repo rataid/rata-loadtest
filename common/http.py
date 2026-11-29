@@ -62,9 +62,14 @@ def gql_post(client, name, query, variables, field, headers, timeout):
             return None
         errors = body.get("errors")
         if errors:
-            res.failure(str(errors[0].get("message"))[:200])
+            # GraphQL sends a list of {"message": ...}. Anything else under "errors" (a proxy's own answer) is
+            # still a failure with a reason, not an exception.
+            first = errors[0] if isinstance(errors, list) else errors
+            message = first.get("message") if isinstance(first, dict) else first
+            res.failure(str(message or "errors in the answer")[:200])
             return None
-        value = (body.get("data") or {}).get(field)
+        data = body.get("data")
+        value = data.get(field) if isinstance(data, dict) else None
         if value is None:
             res.failure(f"no {field} in the answer")
             return None

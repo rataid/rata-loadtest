@@ -17,14 +17,17 @@ A check gets the Start that was pressed (class Start below) and returns the reas
   - A check that raises is logged and skipped, so a broken check can't block every Start.
   - Headless runs (no dashboard, e.g. a dry run) aren't checked.
 
-Today's checks: exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that
-is filled in and not expired (common/auth.py), upload sizes within their limits (common/upload.py).
+Today's checks: every number field holds a number (below; it runs first, so the other checks can count on that),
+exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that is filled in and
+not expired (common/auth.py), upload sizes within their limits (common/upload.py).
 """
 
 import logging
+import math
 
 from flask import g, jsonify, request
 from locust import events
+from locust.argument_parser import ui_extra_args_dict
 from locust.runners import STATE_RUNNING, STATE_SPAWNING
 from locust.util.timespan import parse_timespan
 
@@ -90,6 +93,44 @@ class Start:
             ticked = self.ticked
             return [cls for name, cls in available.items() if not ticked or name in ticked]
         return list(self.environment.user_classes)
+
+
+def number_problem(name, kind, text):
+    """Why `text` can't be the value of the number field `name` (kind: int or float), or None when it can."""
+    shown = name.replace("_", "-")
+    if not text.strip():
+        return f"{shown} is empty: it needs a number."
+    try:
+        value = kind(text)
+    except ValueError:
+        if kind is int:
+            return f'{shown} is "{text}": it must be a whole number.'
+        return f'{shown} is "{text}": it must be a number, with a dot for decimals (e.g. 1.5).'
+    if not math.isfinite(value):
+        return f'{shown} is "{text}": it must be a number.'
+    return None
+
+
+def number_fields(environment):
+    """The custom parameters that hold a number, as {field name: int or float}."""
+    try:
+        names = list(ui_extra_args_dict())
+    except Exception:  # noqa: BLE001  (a parser problem must not block every Start)
+        return {}
+    options = vars(environment.parsed_options) if environment.parsed_options else {}
+    return {name: type(options[name]) for name in names if type(options.get(name)) in (int, float)}
+
+
+@start_check
+def _numbers_are_numbers(start):
+    """Locust turns what was typed into the field's type, and when it can't (1,5 with a comma, a field left
+    empty) it answers with a bare server error: the form then only says "An unknown error occurred"."""
+    for name, kind in number_fields(start.environment).items():
+        if name in start.form:
+            problem = number_problem(name, kind, start.form[name])
+            if problem:
+                return problem
+    return None
 
 
 def accepted(response):

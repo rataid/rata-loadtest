@@ -3,8 +3,10 @@
 # Do it before you push: master goes live on the Locust VM within minutes.
 # Everything stays on 127.0.0.1 inside the container (no network): nothing reaches sandbox.
 #
-#   ./tools/check.sh                       everything: tests load, dry runs, dashboard add-ons, VM supervisor
-#   ./tools/check.sh dashboard vm          only the steps whose name contains one of these words
+#   ./tools/check.sh                       everything: unit tests, tests load, dry runs, dashboard add-ons,
+#                                          VM supervisor
+#   ./tools/check.sh unit                  only the steps whose name contains one of these words
+#   ./tools/check.sh dashboard vm
 #   VERSION=2.48.0 ./tools/check.sh        another Locust version (default: the VM's, from vm/docker-compose.yml)
 set -euo pipefail
 

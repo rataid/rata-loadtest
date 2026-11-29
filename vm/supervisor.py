@@ -95,11 +95,12 @@ def test_running():
     try:
         with open(STATE_FILE) as f:
             state, users = f.read().split()
+        users = int(users)
     except (OSError, ValueError):
         return True
     if state in ("ready", "stopped"):
         return False
-    return state == "spawning" or int(users) > 0
+    return state == "spawning" or users > 0
 
 
 def results_kept_until():

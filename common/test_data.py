@@ -96,6 +96,24 @@ def _save(record):
                        "Locust restarts.", FILE, error)
 
 
+def _read_file():
+    """FILE as (header, rows). A damaged row is left out: an empty line, or a row cut off by a crash in the middle
+    of a write."""
+    with open(FILE, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    return (rows[0] if rows else None), [row for row in rows[1:] if len(row) == len(KEYS)]
+
+
+def _end_last_line():
+    """A row cut off in the middle of a write has no line end: add one, so the next row isn't glued to it."""
+    if os.path.getsize(FILE) == 0:
+        return
+    with open(FILE, "rb+") as f:
+        f.seek(-1, os.SEEK_END)
+        if f.read(1) not in (b"\n", b"\r"):
+            f.write(b"\r\n")
+
+
 def _load():
     """At startup, read FILE back: its newest rows go on the tab. A file with other columns is set aside."""
     if _file["loaded"] or not _file["usable"]:
@@ -104,19 +122,18 @@ def _load():
     try:
         if not os.path.exists(FILE):
             return
-        with open(FILE, newline="", encoding="utf-8") as f:
-            rows = list(csv.reader(f))
-        if rows and rows[0] != HEADER:
+        header, saved = _read_file()
+        if header is not None and header != HEADER:
             aside = f"{FILE}.{time.strftime('%Y%m%d-%H%M%S')}.old"
             os.replace(FILE, aside)
             logger.warning("Test data list: %s has other columns than this version. Kept as %s; a new file is "
                            "started.", FILE, aside)
             return
-        saved = [dict(zip(KEYS, row)) for row in rows[1:] if len(row) == len(KEYS)]
-        _records[:0] = saved[-SHOWN_ROWS:]
+        _end_last_line()
+        _records[:0] = [dict(zip(KEYS, row)) for row in saved[-SHOWN_ROWS:]]
         if saved:
             logger.info("Test data list: %s rows from earlier runs read from %s", len(saved), FILE)
-    except OSError as error:
+    except (OSError, ValueError, csv.Error) as error:
         _file["usable"] = False
         logger.warning("Test data list: can't read %s (%s). It is kept in memory only.", FILE, error)
 
@@ -125,11 +142,10 @@ def _all_rows():
     """Every row, as CSV cells: from FILE when there is one (it has the rows from before a restart too)."""
     if _file["usable"] and os.path.exists(FILE):
         try:
-            with open(FILE, newline="", encoding="utf-8") as f:
-                rows = list(csv.reader(f))
-            if rows and rows[0] == HEADER:
-                return rows[1:]
-        except OSError:
+            header, saved = _read_file()
+            if header == HEADER:
+                return saved
+        except (OSError, ValueError, csv.Error):
             pass
     return [[record[key] for key in KEYS] for record in _records]
 

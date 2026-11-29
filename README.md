@@ -27,6 +27,7 @@ rata-loadtest/
 │                          run_status.py the run-by field and the "Load test running" bar;
 │                          autostop.py stops a run when every user has finished its work;
 │                          test_data.py lists the test data created (Test data tab, CSV) for cleanup
+├── unit_tests/            unit tests of the shared code (common/, vm/): pytest, a few seconds
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
 ├── .github/workflows/     runs tools/check.sh on every push and pull request
@@ -92,6 +93,7 @@ Without Claude Code, follow the same steps by hand with `CLAUDE.md` and the refe
 Windows (PowerShell):
 ```powershell
 .\tools\check.ps1                                    # every check, before you push (about 2 minutes)
+.\tools\check.ps1 unit                               # only the unit tests of the shared code (a few seconds)
 .\tools\dryrun.ps1 -Test <test-name>                 # one test's dry run: fake server only, no network
 .\run-local.ps1 -Test <test-name>                    # dashboard at http://localhost:8089
 ```
@@ -99,6 +101,7 @@ Windows (PowerShell):
 macOS / Linux (bash):
 ```bash
 ./tools/check.sh                                     # every check, before you push (about 2 minutes)
+./tools/check.sh unit                                # only the unit tests of the shared code (a few seconds)
 ./tools/dryrun.sh <test-name>                        # one test's dry run: fake server only, no network
 TEST=<test-name> ./run-local.sh                      # dashboard at http://localhost:8089
 ```
@@ -106,13 +109,17 @@ TEST=<test-name> ./run-local.sh                      # dashboard at http://local
 All need Docker (Docker Desktop on Windows and macOS), and use the Locust version the VM runs (the image tag in
 `vm/docker-compose.yml`; `-Version <x.y.z>` or `VERSION=<x.y.z>` picks another).
 
-- **`tools/check`** runs everything with networking off, so it can't reach any real service: all tests load
-  together as on the VM, every test's dry run, what `common/` adds to the dashboard (the Start checks, the running
-  bar's status, a run stopping by itself, the Test data list) and the VM's supervisor. Run it before every push:
-  `master` goes live on the VM by itself. GitHub runs the same on every push and pull request
+- **`tools/check`** runs everything with networking off, so it can't reach any real service: the unit tests, all
+  tests load together as on the VM, every test's dry run, what `common/` adds to the dashboard (the Start checks,
+  the running bar's status, a run stopping by itself, the Test data list) and the VM's supervisor. Run it before
+  every push: `master` goes live on the VM by itself. GitHub runs the same on every push and pull request
   (`.github/workflows/check.yaml`).
-- **The dry run** covers one test. Only tests that write data or upload files have one; read-only tests are checked
-  with a local rehearsal.
+- **The unit tests** (`unit_tests/`) cover the shared code piece by piece: token and number checks, failure
+  reasons, the test files, upload limits, the Test data file, list paging, what the VM's supervisor reads. They
+  need no Docker when your Python has Locust (`pip install locust==<the VM's version>`): `python -m pytest` in
+  the repo folder, or the test panel of your editor.
+- **The dry run** covers one test's flow against a fake server. Only tests that write data or upload files have
+  one; read-only tests are checked with a local rehearsal.
 - **`run-local`** does send real requests once you start a test, so use sandbox and keep it small.
 
 ## Where tests run
@@ -150,7 +157,7 @@ The same steps for every test; the test's README gives the values (cases, settin
      test hangs or is set to repeat. It holds even if you edit the running test. **Profile**, a name for the run
      (e.g. `stl-caseA-2026-11-29`), shown in the downloaded report.
    - Press **Start** and note the time. If Start is refused, the form says why (e.g. two classes ticked, no
-     `run-by`, an expired token, a value over its limit).
+     `run-by`, an expired token, a value over its limit, a number typed with a comma: use a dot, `1.5`).
 4. **During the run:** watch the rows and the **Failures** tab (the test's README says what each means) and Grafana.
    Each user does a fixed amount of work. When every user is done, the run stops by itself and the bar turns grey
    ("Last run"). Press **Stop** only to end it early; a run set to repeat goes on until Stop or Run time.
