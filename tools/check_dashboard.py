@@ -91,10 +91,17 @@ def main():
         refused("a token that expires before the Run time is over", "before the Run time (30m) is over",
                 form(user_classes=ORDERS, rata_token=fake_token(300), run_time="30m"))
         refused("run-by empty", "Fill in run-by", form(user_classes=ORDERS, run_by=" "))
+        # Without the check, Locust starts it, every user fails at once and the run stops with no reason shown.
+        refused("Host empty", "Fill in Host", form(user_classes=ORDERS, host=""))
+        refused("Host without https://", 'it must start with https://',
+                form(user_classes=ORDERS, host="gateway-sandbox-dynamic.rata.id"))
         refused("upload-file-mb over the limit", "upload-file-mb is 1500: the most is 100",
                 upload_form(2, upload_file_mb="1500"))
         refused("upload-parallel over the limit", "upload-parallel is 300: the most is 10",
                 upload_form(2, upload_parallel="300"))
+        # It happened: Host on sandbox, the proxy left on the fake server. Every file "uploaded" to the fake server.
+        refused("Host real, upload-proxy-endpoint on this machine", "a fake server on this machine",
+                upload_form(2, host="https://gateway-sandbox-dynamic.rata.id"))
         # Without the check, Locust answers these three with a bare server error (the form: "An unknown error").
         refused("a number typed with a comma", 'upload-file-mb is "1,5": it must be a number, with a dot',
                 upload_form(2, upload_file_mb="1,5"))

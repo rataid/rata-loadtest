@@ -19,6 +19,7 @@ and defaults; this module does the three steps for one file:
   3. createAssetFromKey          (GraphQL, gateway)
 """
 
+import ipaddress
 import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -33,11 +34,11 @@ from common.start_checks import start_check
 GRAPHQL_TIMEOUT = (10, 60)
 UPLOAD_TIMEOUT = (10, 120)
 
-# The most the size fields take. Every upload in flight holds its file in memory on the Locust VM (and building a
-# file needs about 5 times its size for a moment), so a typo like 1500 for 15 could use up the VM's memory and take
-# the shared dashboard down. A bigger file couldn't pass anyway: Cloudflare rejects requests over 100 MB.
+# The most the size fields take. The file is built in memory at Start (about 5 times its size for a moment; the
+# uploads then share it), so a typo like 1500 for 15 could use up the VM's memory and take the shared dashboard down. A bigger file couldn't pass anyway: Cloudflare rejects requests over 100 MB.
 MAX_FILE_MB = 100
 MAX_PARALLEL = 10
+SANDBOX_PROXY = "https://proxy-sandbox-dynamic.rata.id"
 
 PRESIGN_MUTATION = """
 mutation GeneratePresignedUploadUrl($input: GeneratePresignedUploadUrlInput!) {
@@ -68,7 +69,7 @@ def _upload_fields(parser):
                              f"{MAX_PARALLEL})")
     parser.add_argument("--upload-wait-seconds", type=float, default=10.0,
                         help="Upload tests, optional: pause between two drops of the same user, in seconds")
-    parser.add_argument("--upload-proxy-endpoint", type=str, default="https://proxy-sandbox-dynamic.rata.id",
+    parser.add_argument("--upload-proxy-endpoint", type=str, default=SANDBOX_PROXY,
                         help="Upload tests, optional: Linode assets proxy; a *.linodeobjects.com upload link is sent "
                              "here, like the frontend does")
 
@@ -84,8 +85,46 @@ def _upload_limits(start):
                 "sandbox proxy already refuses over 30 MB), and files that big could use up the Locust VM's memory.")
     if parallel is not None and parallel > MAX_PARALLEL:
         return (f"upload-parallel is {parallel:g}: the most is {MAX_PARALLEL} (Stackboard uploads 3 at a time). "
-                "Every upload in flight holds its file in memory on the Locust VM.")
+                "More at once would measure the Locust VM's own network and CPU rather than the server.")
     return None
+
+
+LOCAL_NAMES = {"localhost", "::1", "0.0.0.0", "host.docker.internal"}
+
+
+def is_local(url):
+    """True when a URL points at this machine (a fake server), e.g. http://127.0.0.1:8300."""
+    try:
+        name = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    if name in LOCAL_NAMES or name.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback  # 127.x.x.x, ::1
+    except ValueError:
+        return False  # a name, not an address
+
+
+@start_check
+def _same_place(start):
+    """Start refuses Host and upload-proxy-endpoint pointing at different places: one at this machine, one not.
+
+    That happened: Host on sandbox, the proxy still on the dry run's fake server (http://127.0.0.1:8300, the debug
+    session's startup value). Steps 1 and 3 went to sandbox, every file to the fake server, which answers 200 to
+    anything; sandbox then found no file, and step 3 failed for all of them.
+    """
+    if not any(getattr(user_class, "file_kind", None) for user_class in start.user_classes):
+        return None
+    host, proxy = start.text("host"), start.text("upload_proxy_endpoint")
+    if not host or not proxy or is_local(host) == is_local(proxy):
+        return None  # an empty Host is refused by its own check; an empty proxy means "straight to Linode"
+    if is_local(proxy):
+        return (f'upload-proxy-endpoint is "{proxy}", a fake server on this machine, but Host is "{host}": the files '
+                "would go to the fake server and never reach storage. Use the real proxy "
+                f"({SANDBOX_PROXY}), or both on the fake server.")
+    return (f'Host is "{host}", a fake server on this machine, but upload-proxy-endpoint is "{proxy}": the files '
+            "would go to the real proxy. Put both on the fake server, or both on sandbox.")
 
 
 def upload_settings(opts, default_file_mb, default_files_per_batch):
@@ -127,7 +166,7 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
     url, route = upload_target(presigned["uploadUrl"], proxy_endpoint)
     with client.put(
         url,
-        data=(body := files.file_bytes(file_kind, size_mb)),
+        data=(body := files.file_body(file_kind, size_mb)),  # read in pieces: no copy of the file per upload
         headers={"Content-Type": mime_type},
         name=f"2 PUT {route} ({size_mb:g} MB)",
         timeout=UPLOAD_TIMEOUT,

@@ -54,7 +54,43 @@ def test_the_limits_are_for_upload_tests_only():
     assert upload._upload_limits(pressed_start([("upload_file_mb", "1500")], available=OTHER_TEST)) is None
 
 
-LINODE_LINK = "https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
+FAKE = "http://127.0.0.1:8300"
+SANDBOX = "https://gateway-sandbox-dynamic.rata.id"
+
+
+@pytest.mark.parametrize("host, proxy, reason", [
+    (SANDBOX, upload.SANDBOX_PROXY, None),                  # a real run
+    (FAKE, FAKE, None),                                    # trying it on the fake server
+    ("http://localhost:8300", FAKE, None),
+    (SANDBOX, "", None),                                   # no proxy: straight to Linode
+    ("", FAKE, None),                                      # an empty Host has its own check
+    (SANDBOX, FAKE, 'upload-proxy-endpoint is "http://127.0.0.1:8300", a fake server on this machine'),
+    (SANDBOX, " http://localhost:8300/ ", "a fake server on this machine"),
+    (SANDBOX, "http://host.docker.internal:8300", "a fake server on this machine"),
+    (FAKE, upload.SANDBOX_PROXY, 'Host is "http://127.0.0.1:8300", a fake server on this machine'),
+])
+def test_start_refuses_host_and_proxy_in_different_places(host, proxy, reason):
+    fields = [("host", host), ("upload_proxy_endpoint", proxy)]
+    answer = upload._same_place(pressed_start(fields, available=UPLOAD_TEST))
+    assert answer is None if reason is None else reason in answer
+
+
+def test_host_and_proxy_are_checked_for_upload_tests_only():
+    fields = [("host", SANDBOX), ("upload_proxy_endpoint", FAKE)]
+    assert upload._same_place(pressed_start(fields, available=OTHER_TEST)) is None
+
+
+@pytest.mark.parametrize("url, local", [
+    ("http://127.0.0.1:8300", True), ("http://127.0.0.2", True), ("http://LOCALHOST:1", True),
+    ("http://[::1]:8300", True), ("http://0.0.0.0:8089", True), ("http://app.localhost", True),
+    ("https://proxy-sandbox-dynamic.rata.id", False), ("https://127.0.0.1.example.com", False),
+    ("not a url", False), ("http://[bad", False),
+])
+def test_is_local(url, local):
+    assert upload.is_local(url) is local
+
+
+LINODE_LINK ="https://assets-dynamic-dev.sg-sin-1.linodeobjects.com/a/b/c.stl?X-Amz-Signature=s&x=1"
 
 
 def test_a_linode_link_goes_to_the_proxy_with_the_same_path_and_query():

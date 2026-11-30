@@ -71,3 +71,49 @@ def test_built_once_per_kind_and_size():
 def test_unknown_kind():
     with pytest.raises(ValueError, match="unknown file kind 'docx'"):
         files.prepare("docx", 1)
+
+
+def read_in_pieces(body, size):
+    pieces = []
+    while piece := body.read(size):
+        pieces.append(piece)
+    return b"".join(pieces)
+
+
+@pytest.mark.parametrize("kind", ["stl", "pdf", "png", "bin"])
+@pytest.mark.parametrize("piece", [1, 7, 79, 80, 81, 16384, 10 ** 9])
+def test_read_in_pieces_gives_the_same_file(kind, piece):
+    # The stamp can fall across two pieces; the file must come out the same however it is read.
+    body = files.file_body(kind, 0.01)
+    whole = body.read()
+    body.seek(0)
+    assert read_in_pieces(body, piece) == whole and is_valid(kind, whole)
+    assert body.read(10) == b"" and body.tell() == len(body) == len(whole)
+
+
+def test_an_upload_shares_the_built_file_instead_of_copying_it():
+    files.clear()
+    body = files.file_body("stl", 0.01)
+    assert body._base.obj is files.prepare("stl", 0.01)
+
+
+def test_seek_and_tell():
+    body = files.FileBody(b"abcdefghij", 2, b"XY")
+    assert body.read(3) == b"abX" and body.tell() == 3
+    assert body.seek(-2, 2) == 8 and body.read() == b"ij"
+    assert body.seek(1) == 1 and body.read(3) == b"bXY"
+    assert body.seek(-100, 1) == 0 and body.seek(100) == 10
+
+
+def test_a_stamp_that_does_not_fit_is_refused():
+    with pytest.raises(ValueError):
+        files.FileBody(b"abc", 2, b"XY")
+
+
+def test_requests_sends_it_with_its_length():
+    # A presigned PUT needs Content-Length: a body sent in chunks (Transfer-Encoding: chunked) is refused by storage.
+    import requests
+
+    body = files.file_body("stl", 0.01)
+    sent = requests.Request("PUT", "http://127.0.0.1:9/x", data=body).prepare()
+    assert sent.headers["Content-Length"] == str(len(body)) and "Transfer-Encoding" not in sent.headers

@@ -153,7 +153,8 @@ The same steps for every test; the test's README gives the values (cases, settin
    - **Number of users / Ramp up:** from the case in the test's README. A test with cases has a `<test>-case`
      dropdown at the top of its fields (e.g. `stl-case`): choosing a case fills in users, ramp up, the test's fields,
      Run time and Profile, and Start refuses if one of them was changed afterwards (choose `custom` to type your own).
-   - **Host:** `https://gateway-sandbox-dynamic.rata.id` (the tests have no default host).
+   - **Host:** `https://gateway-sandbox-dynamic.rata.id` (the tests have no default host; Start refuses an empty
+     one). Choosing a case doesn't fill it in: it says where the requests go.
    - **`rata-token`:** your token. **`run-by`:** your name, required: the red bar shows it to everyone while your
      test runs, and Stop asks before stopping someone's run (`common/run_status.py`).
    - The test's own fields: see its README. Leave a field at its default unless the case says otherwise.
@@ -161,7 +162,7 @@ The same steps for every test; the test's README gives the values (cases, settin
      test hangs or is set to repeat. It holds even if you edit the running test. **Profile**, a name for the run
      (e.g. `stl-caseA-2026-11-29`), shown in the downloaded report.
    - Press **Start** and note the time. If Start is refused, the form says why (e.g. two classes ticked, no
-     `run-by`, an expired token, a value over its limit, a number typed with a comma: use a dot, `1.5`).
+     Host, no `run-by`, an expired token, a value over its limit, Host on sandbox but the proxy on a fake server, a number typed with a comma: use a dot, `1.5`).
 4. **During the run:** watch the rows and the **Failures** tab (the test's README says what each means) and Grafana.
    Each user does a fixed amount of work. When every user is done, the run stops by itself and the bar turns grey
    ("Last run"). Press **Stop** only to end it early; a run set to repeat goes on until Stop or Run time.

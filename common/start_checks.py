@@ -17,8 +17,8 @@ A check gets the Start that was pressed (class Start below) and returns the reas
   - A check that raises is logged and skipped, so a broken check can't block every Start.
   - Headless runs (no dashboard, e.g. a dry run) aren't checked.
 
-Today's checks: every number field holds a number (below; it runs first, so the other checks can count on that),
-exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that is filled in and
+Today's checks: every number field holds a number and Host is a web address (below; they run first, so the other
+checks can count on that), exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that is filled in and
 not expired (common/auth.py), upload sizes within their limits (common/upload.py).
 """
 
@@ -130,6 +130,23 @@ def _numbers_are_numbers(start):
             problem = number_problem(name, kind, start.form[name])
             if problem:
                 return problem
+    return None
+
+
+SANDBOX_GATEWAY = "https://gateway-sandbox-dynamic.rata.id"
+
+
+@start_check
+def _need_host(start):
+    """Locust accepts a Start without Host: every user then fails at once and the run stops, with no reason shown.
+    The tests have no host of their own (CLAUDE.md rule 2), so Host on the form is where every request goes."""
+    if all(getattr(cls, "host", None) for cls in start.user_classes):
+        return None
+    host = start.text("host")
+    if not host:
+        return f"Fill in Host: where the test sends its requests (sandbox: {SANDBOX_GATEWAY})."
+    if not host.lower().startswith(("http://", "https://")):
+        return f'Host is "{host}": it must start with https:// (sandbox: {SANDBOX_GATEWAY}).'
     return None
 
 
