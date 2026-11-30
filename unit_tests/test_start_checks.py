@@ -89,3 +89,30 @@ def test_the_fields_each_class_reads():
     environment = types.SimpleNamespace(available_user_classes=classes, user_classes=[])
     assert _form_fields(environment) == {"UploadUser": ["upload_"], "ListUser": ["table_rows", "table_max_pages"],
                                          "PlainUser": []}
+
+
+class NoHost:
+    host = None
+
+
+class WithHost:
+    host = "https://example.test"
+
+
+@pytest.mark.parametrize("host, expected", [
+    ("", "Fill in Host: where the test sends its requests (sandbox: https://gateway-sandbox-dynamic.rata.id)."),
+    ("   ", "Fill in Host"),
+    ("gateway-sandbox-dynamic.rata.id", 'Host is "gateway-sandbox-dynamic.rata.id": it must start with https://'),
+    ("https://gateway-sandbox-dynamic.rata.id", None),
+    ("http://127.0.0.1:8300", None),
+    ("HTTPS://Gateway.example", None),
+])
+def test_host(host, expected):
+    from common.start_checks import _need_host
+    reason = _need_host(pressed_start([("user_classes", "NoHost"), ("host", host)], available={"NoHost": NoHost}))
+    assert reason == expected if expected is None else reason.startswith(expected)
+
+
+def test_a_class_with_its_own_host_needs_no_host_on_the_form():
+    from common.start_checks import _need_host
+    assert _need_host(pressed_start([("user_classes", "WithHost"), ("host", "")], available={"WithHost": WithHost})) is None

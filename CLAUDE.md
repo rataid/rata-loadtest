@@ -71,8 +71,9 @@ Collect these facts (the context form asks for them); most can't be read from th
    - **Refuse a Start that can't work.** When a value can't work or would do harm (over a limit, a missing
      choice), refuse the Start with a reason instead of failing during the run: add a check with `@start_check`
      (`common/start_checks.py`) in the shared module the field belongs to, or in the test's `_config.py` for a
-     field of its own. The form shows the reason. Don't add a `before_request` of your own. Today: exactly one
-     user class, `run-by`, the token, `upload-file-mb` at most 100 and `upload-parallel` at most 10. Number fields
+     field of its own. The form shows the reason. Don't add a `before_request` of your own. Today: Host filled in, exactly one
+     user class, `run-by`, the token, `upload-file-mb` at most 100, `upload-parallel` at most 10, and Host and `upload-proxy-endpoint` both on a fake
+     server on this machine or both not. Number fields
      are checked before yours: Start refuses text that isn't a number (`1,5` with a comma, an empty field), so a
      check can read them with `start.number()`.
 5. **Bounded work per user.** Each user does a fixed amount (e.g. one batch), then sets `self.work_done = True`

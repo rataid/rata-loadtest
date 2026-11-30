@@ -89,6 +89,7 @@ Write down the start and end time of every case.
 - A batch counts as failed when any of its files failed. In the real app such a batch is not handed to Design Export at all, so this row is the one that matters most.
 - Read the rows, not the **Aggregated** line: it also counts the batch rows.
 - If row 2 says `direct to Linode` instead of `proxy`, the `upload-proxy-endpoint` field was empty and the proxy was not tested.
+- Start refuses Host and `upload-proxy-endpoint` in different places (one on a fake server on your machine, `127.0.0.1` or `localhost`, the other not): the files would go somewhere else than the backend looks for them. To try the test on the dry run's fake server, put both on it (e.g. `http://127.0.0.1:8300`).
 - Check the **Failures** tab for the reasons, and download the report (Download Data) after each case.
 - Locust runs on a VM in Singapore, the same region as the Linode bucket (confirmed by SRE, 2026-11-20), and calls
   the public gateway and proxy like a browser. A small VM can still be the bottleneck: if uploads are slow but the
