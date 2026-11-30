@@ -32,6 +32,7 @@ class StlPresignUploadUser(HttpUser):
     # Pauses are handled in the task (upload-wait-seconds, and idle when done).
     wait_time = constant(0)
     form_fields = config.FORM_FIELDS  # the custom parameters it reads
+    form_cases = ("stl-case", config.CASES)  # the case dropdown (common/cases.py)
     # The file each upload sends; common/upload.py builds it once at Start.
     file_kind = config.FILE_KIND
     default_file_mb = config.DEFAULT_FILE_MB

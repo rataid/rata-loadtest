@@ -19,6 +19,7 @@ appear when such a test is loaded.
 """
 
 from common import autostop  # noqa: F401  (stops the run when every user has finished its work)
+from common import cases  # noqa: F401  (the case dropdown that fills in the start form, for tests that have cases)
 from common import dashboard  # noqa: F401  (adds the custom parameter filter; Start needs exactly one user class)
 from common import run_status  # noqa: F401  (adds the run-by field, the "Load test running" banner, Stop check)
 from common import test_data  # noqa: F401  (adds the "Test data" tab and CSV to the dashboard)

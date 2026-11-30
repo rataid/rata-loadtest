@@ -15,7 +15,9 @@ that up:
     class OrderListUser(TableUser):
         form_fields = FORM_FIELDS
 
-A field no class claims (rata-token, run-by) is always shown, first.
+A field no class claims (rata-token, run-by) is always shown, first. The test's fields follow in the order of its
+FORM_FIELDS: ["stl-case", "upload-proxy-endpoint", "upload-"] shows stl-case, then the proxy, then the other upload-*
+fields (in Locust's order).
 
 The script depends on how Locust's dashboard page is built (checked with Locust 2.47.0). If it can't find what it
 expects, it changes nothing and every field shows, as without it. After a Locust upgrade, check the start form once.
@@ -43,6 +45,13 @@ SCRIPT = r"""
   // Custom parameters no class claims (e.g. ["rata_token"]): always shown, first.
   var COMMON = __COMMON__;
   var toSnake = function (name) { return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase(); };
+
+  // Where a field goes among its class's fields: the first FORM_FIELDS entry it matches.
+  function position(cls, field) {
+    var list = FIELDS[cls] || [];
+    for (var i = 0; i < list.length; i++) if (field.indexOf(list[i]) === 0) return i;
+    return list.length;
+  }
 
   function owners(field) {
     var result = [];
@@ -80,7 +89,8 @@ SCRIPT = r"""
         if (COMMON.indexOf(field) !== -1) { root.style.order = "-1"; root.style.display = ""; }
         return;
       }
-      root.style.order = "";
+      var shownFor = (ticked || []).filter(function (cls) { return mine.indexOf(cls) !== -1; })[0] || mine[0];
+      root.style.order = String(position(shownFor, field));
       // No picker, or nothing ticked yet: show everything, like without this script.
       var show = ticked === null || ticked.length === 0 ||
         mine.some(function (cls) { return ticked.indexOf(cls) !== -1; });

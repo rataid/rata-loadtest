@@ -23,6 +23,7 @@ rata-loadtest/
 │                          files.py builds their test files (stl, pdf, png) in memory;
 │                          table.py for list page tests (table-* fields, paging and search);
 │                          start_checks.py lets a module refuse a Start with a reason;
+│                          cases.py a test's case dropdown that fills in the start form;
 │                          dashboard.py shows only the ticked test's custom parameters, one test per run;
 │                          run_status.py the run-by field and the "Load test running" bar;
 │                          autostop.py stops a run when every user has finished its work, and makes sure
@@ -149,7 +150,9 @@ The same steps for every test; the test's README gives the values (cases, settin
 3. **Start form:**
    - **User classes:** tick only the test's class (Start refuses more than one). The custom parameters then show
      only that test's fields, with the shared ones on top.
-   - **Number of users / Ramp up:** from the case in the test's README.
+   - **Number of users / Ramp up:** from the case in the test's README. A test with cases has a `<test>-case`
+     dropdown at the top of its fields (e.g. `stl-case`): choosing a case fills in users, ramp up, the test's fields,
+     Run time and Profile, and Start refuses if one of them was changed afterwards (choose `custom` to type your own).
    - **Host:** `https://gateway-sandbox-dynamic.rata.id` (the tests have no default host).
    - **`rata-token`:** your token. **`run-by`:** your name, required: the red bar shows it to everyone while your
      test runs, and Stop asks before stopping someone's run (`common/run_status.py`).

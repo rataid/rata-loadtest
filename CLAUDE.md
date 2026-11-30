@@ -61,8 +61,13 @@ Collect these facts (the context form asks for them); most can't be read from th
    - **List the fields a test reads** in its config file (`FORM_FIELDS = ["table-"]` in `_config.py`), and set
      `form_fields = FORM_FIELDS` on its user class. Each entry is a field name or the start of one, in any spelling
      (`table-`, `table-rows`, `tableRows` as in the page's HTML). The dashboard then shows only those
-     fields, plus `rata-token` and `run-by` on top, when the class is ticked (`common/dashboard.py`). A field no test lists
-     always shows.
+     fields, plus `rata-token` and `run-by` on top, when the class is ticked (`common/dashboard.py`), in the order of
+     the list (`["stl-case", "upload-proxy-endpoint", "upload-"]`: the case, the proxy, then the other upload fields).
+     A field no test lists always shows.
+   - **Cases in a dropdown.** When the README has a table of cases, list them in `_config.py` (`CASES`: users,
+     ramp up, the test's fields, Run time) and add a `<prefix>-case` dropdown with `add_case_field`
+     (`common/cases.py`); the user class sets `form_cases`. Choosing a case fills in the start form, and Start
+     refuses a form changed afterwards. See `tests/stl-presign-upload`.
    - **Refuse a Start that can't work.** When a value can't work or would do harm (over a limit, a missing
      choice), refuse the Start with a reason instead of failing during the run: add a check with `@start_check`
      (`common/start_checks.py`) in the shared module the field belongs to, or in the test's `_config.py` for a

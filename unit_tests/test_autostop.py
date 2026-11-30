@@ -63,8 +63,9 @@ class SomeUser(User):
 
 
 @pytest.fixture
-def dashboard():
+def dashboard(monkeypatch):
     """Locust's own page app with this module's addition: (runner, a client to ask it like the page does)."""
+    monkeypatch.setattr("sys.argv", ["locust"])  # the page reads Locust's options from the command line, not pytest's
     environment = Environment(user_classes=[SomeUser])
     runner = environment.create_local_runner()
     web_ui = environment.create_web_ui("127.0.0.1", 0, delayed_start=True)  # no server: asked directly

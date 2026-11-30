@@ -4,7 +4,8 @@ Nothing is sent to sandbox or any real service.
 
 It presses Start, Update and Stop the way the dashboard's forms do (the same form fields) and reads what the
 dashboard shows:
-  - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload limits;
+  - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload limits, a chosen
+    case's values;
   - the "Load test running" status: who, what, and that a refused Start doesn't change it;
   - a run stopping by itself when its users are done, and at its Run time even after it was edited;
   - that Locust's page is told about such a stop (it stops refreshing at the first state other than running);
@@ -71,7 +72,8 @@ def main():
         status, page = dash.get("/")
         c.check("the dashboard loads, with the field filter and the run status scripts",
                 status == 200 and "rata-run-status" in page and f'"{ORDERS}": ["table_"]' in page
-                and f'"{STL}": ["upload_"]' in page)
+                and f'"{STL}": ["stl_case", "upload_proxy_endpoint", "upload_"]' in page)
+        c.check("the case dropdown's script has the STL cases", '"stl_case": {"A normal": {"user_count": 3' in page)
         c.check("rata-token and run-by are the shared fields", 'var COMMON = ["rata_token", "run_by"];' in page)
         c.check("both test data downloads are offered",
                 "./test-data/csv?run=latest" in page and '"./test-data/csv"' in page)
@@ -100,6 +102,8 @@ def main():
                 upload_form(2, upload_parallel="3.5"))
         refused("a number field left empty", "upload-wait-seconds is empty: it needs a number",
                 upload_form(2, upload_wait_seconds=""))
+        refused("a case chosen, with a value changed", 'stl-case is "B busy", but upload-files-per-batch is 30',
+                upload_form(30, stl_case="B busy", user_count=6, spawn_rate=6, upload_file_mb="15"))
         c.check("a refused Start leaves no run behind", dash.status() == {"running": False}, dash.status())
 
         c.section("an upload run")

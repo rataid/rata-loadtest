@@ -9,6 +9,10 @@ This file starts with "_" so Locust doesn't load it as a test. The locustfile lo
 
 import uuid
 
+from locust import events
+
+from common.cases import add_case_field
+
 # A real binary STL (a mesh that opens in a 3D viewer), built in memory at Start (common/files.py).
 FILE_KIND = "stl"
 STL_MIME_TYPE = "model/stl"
@@ -16,9 +20,10 @@ STL_MIME_TYPE = "model/stl"
 # the asset rows have this key. Nothing is deleted automatically.
 RESOURCE_KEY = "loadtest_presign|file_asset_id"
 
-# The custom parameters this test reads. With StlPresignUploadUser ticked, the dashboard shows only these (plus
-# rata-token and run-by); a prefix covers every field starting with it (see common/dashboard.py).
-FORM_FIELDS = ["upload-"]  # every upload-* field; single fields also work: "upload-file-mb" or "uploadFileMb"
+# The custom parameters this test reads, in the order the form shows them. With StlPresignUploadUser ticked, the
+# dashboard shows only these (after rata-token and run-by); a prefix covers every field starting with it, a field
+# listed earlier goes first (see common/dashboard.py).
+FORM_FIELDS = ["stl-case", "upload-proxy-endpoint", "upload-"]
 
 # Used when upload-file-mb / upload-files-per-batch are left at 0: a normal Design Export drop, 25 files of 15 MB
 # (end users, Nov 2026: about 25 files per upload on average, up to 160; about 15 MB per file). See the README cases.
@@ -26,6 +31,26 @@ DEFAULT_FILE_MB = 15.0
 DEFAULT_FILES_PER_BATCH = 25
 
 IDLE_SECONDS = 5
+
+# The README's cases. Choosing one in the stl-case dropdown fills these fields on the start form, and Start checks
+# they still hold these values (common/cases.py). Run time is a cap with room to spare (about 11 MB/s in total was
+# measured in case A on 2026-11-30: B takes about 8 minutes, C about 22).
+_CASE = {"upload-file-mb": 15.0, "upload-batches-per-user": 1, "upload-parallel": 3}
+CASES = {
+    "A normal": {"user_count": 3, "spawn_rate": 3, "upload-files-per-batch": 25, **_CASE, "run_time": "15m",
+                 "profile": "stl-caseA-{date}"},
+    "B busy": {"user_count": 6, "spawn_rate": 6, "upload-files-per-batch": 60, **_CASE, "run_time": "20m",
+               "profile": "stl-caseB-{date}"},
+    "C worst": {"user_count": 6, "spawn_rate": 6, "upload-files-per-batch": 160, **_CASE, "run_time": "40m",
+                "profile": "stl-caseC-{date}"},
+}
+
+
+@events.init_command_line_parser.add_listener
+def _case_field(parser):
+    add_case_field(parser, "stl-case", CASES,
+                   "STL upload, optional: a case from the README; fills in users, ramp up, the upload fields, Run "
+                   "time and Profile (custom = type them yourself)")
 
 
 def stl_file_name(index, total):

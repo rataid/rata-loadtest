@@ -78,7 +78,8 @@ Then **find the flow in the code** before asking more. The repos are next to thi
   numbers above into user counts.
 - Suggest cases from those numbers, small to large: **A. normal** (average size, usual concurrency), **B. busy**
   (peak concurrency, larger size), **C. worst** (peak concurrency, maximum size). Anything beyond real use (to find
-  the breaking point) is an extra step the team agrees to.
+  the breaking point) is an extra step the team agrees to. The cases go into `_config.py` as `CASES`, with a
+  `<prefix>-case` dropdown on the start form (CLAUDE.md rule 4, "Cases in a dropdown").
 If a number is unknown, write "unknown" and who could answer (the PM or the users). Don't make numbers up.
 
 **Round 3: environment, data and pass/fail**

@@ -25,7 +25,11 @@ For this test:
 
 ## Start a case in the Locust dashboard
 
-- **Number of users / Ramp up:** see the cases below.
+- **`stl-case`:** choose the case (`A normal`, `B busy`, `C worst`). It fills in Number of users, Ramp up, the
+  `upload-*` fields, and under Advanced options Run time and Profile (`stl-caseB-<today>`), from the table below.
+  Host is never filled. Start refuses if you change one of
+  them afterwards; to run other values, choose `custom` and type them yourself.
+- **Number of users / Ramp up:** see the cases below (filled in by `stl-case`).
 - **Custom parameters:** besides the shared `rata-token` and `run-by`, this test reads the `upload-*` fields (help
   text starts with "Upload tests"; shared with any other upload test, see `common/upload.py`).
 
@@ -59,11 +63,14 @@ From the end users (Rt. Export / Design Export, November 2026):
 
 One Locust user is one patient's drop, so one person with 3 patients at once is 3 users.
 
-| Case | Situation | Users | Ramp up | `upload-files-per-batch` | `upload-file-mb` | Data uploaded |
-|---|---|---|---|---|---|---|
-| A. Normal | 1 person, 3 patients at once | 3 | 3/s | 25 (or 0) | 15 (or 0) | 75 files, about 1.1 GB |
-| B. Busy | 2 people, 3 patients each | 6 | 6/s | 60 | 15 | 360 files, about 5.3 GB |
-| C. Worst | 2 people, 3 of the largest patients each | 6 | 6/s | 160 | 15 | 960 files, about 14 GB |
+| Case (`stl-case`) | Situation | Users | Ramp up | `upload-files-per-batch` | `upload-file-mb` | Run time | Data uploaded |
+|---|---|---|---|---|---|---|---|
+| A normal | 1 person, 3 patients at once | 3 | 3/s | 25 | 15 | 15m | 75 files, about 1.1 GB |
+| B busy | 2 people, 3 patients each | 6 | 6/s | 60 | 15 | 20m | 360 files, about 5.3 GB |
+| C worst | 2 people, 3 of the largest patients each | 6 | 6/s | 160 | 15 | 40m | 960 files, about 14 GB |
+
+Run time is a cap with room to spare: case A on 2026-11-30 uploaded about 11 MB/s in total, so B takes about
+8 minutes and C about 22. The cases are in `_config.py` (`CASES`); change them there and in this table together.
 
 Run them in order and stop if one fails: B only after A passes, C only after B.
 To find how far above real use the setup goes, B can be repeated with more users (e.g. 12, then 20), only if agreed
