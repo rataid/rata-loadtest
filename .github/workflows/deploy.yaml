@@ -92,6 +92,6 @@ jobs:
           mv $HOME/.kubeconfig $HOME/.kube/config
 
       # Step 6: Update manifest and deploy
-      - name: Update image tag in deployment
+      - name: Deploy to LKE
         run: |
-          kubectl get ns
+          kubectl set image deployment/rata-locust rata-locust=$IMAGE_NAME:$IMAGE_TAG -n locust
