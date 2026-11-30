@@ -1,0 +1,88 @@
+name: Build and Deploy Locust
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: registry.rata.id/rata-loadtest
+  K8S_NAMESPACE: loadtest
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Step 2: Set up Docker Buildx
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Step 3: Log in to Docker Registry
+      - name: Log in to Docker Registry
+        uses: docker/login-action@v3
+        with:
+          registry: registry.rata.id
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      # Step 4: Build and push Docker image
+      - name: Build and push Docker image
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          docker build -t $IMAGE_NAME:$SHA -f Dockerfile .
+          docker push $IMAGE_NAME:$SHA
+          echo "IMAGE_TAG=$SHA" >> $GITHUB_ENV
+
+      # Step 5: Select environment
+      - name: Select environment
+        id: select-env
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == "dev" ]]; then
+            echo "ENV=sandbox" >> $GITHUB_ENV
+            echo "DOCKERFILE=Dockerfile" >> $GITHUB_ENV
+            echo "${{ secrets.KUBECONFIG_DATA_SANDBOX }}" | base64 --decode > $HOME/.kubeconfig
+          else
+            case "${{ github.event.inputs.environment }}" in
+              beta)
+                echo "ENV=beta" >> $GITHUB_ENV
+                echo "DOCKERFILE=Dockerfile" >> $GITHUB_ENV
+                echo "${{ secrets.KUBECONFIG_DATA_BETA }}" | base64 --decode > $HOME/.kubeconfig
+                ;;
+              production)
+                echo "ENV=production" >> $GITHUB_ENV
+                echo "DOCKERFILE=Dockerfile" >> $GITHUB_ENV
+                echo "${{ secrets.KUBECONFIG_DATA_PROD }}" | base64 --decode > $HOME/.kubeconfig
+                ;;
+              sandbox)
+                echo "ENV=sandbox" >> $GITHUB_ENV
+                echo "DOCKERFILE=Dockerfile" >> $GITHUB_ENV
+                echo "${{ secrets.KUBECONFIG_DATA_SANDBOX }}" | base64 --decode > $HOME/.kubeconfig
+                ;;
+              *)
+                echo "Invalid environment"
+                exit 1
+                ;;
+            esac
+          fi
+
+      # Step 6: Set up kubectl
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.32.0'
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p $HOME/.kube
+          mv $HOME/.kubeconfig $HOME/.kube/config
+
+      # Step 6: Update manifest and deploy
+      - name: Update image tag in deployment
+        run: |
+          kubectl get ns
