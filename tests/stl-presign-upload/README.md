@@ -47,8 +47,9 @@ For this test:
 With `upload-batches-per-user` 1, every user uploads its batch once. When every user is done, the run stops by itself
 and the bar at the top turns grey ("Last run"); you don't need to press **Stop**.
 
-Start refuses `upload-file-mb` over 100 and `upload-parallel` over 10, and says so on the form. Every upload in
-flight holds its file in the Locust VM's memory, so a typo there (1500 for 15) could take the shared dashboard down;
+Start refuses `upload-file-mb` over 100 and `upload-parallel` over 10, and says so on the form. The file is built
+in the Locust VM's memory at Start (the uploads then share it), so a typo there (1500 for 15) could take the shared
+dashboard down;
 a file over 100 MB couldn't pass Cloudflare anyway. Type decimals with a dot (`1.5`): Start refuses a comma (`1,5`)
 or an empty number field, and says which field.
 

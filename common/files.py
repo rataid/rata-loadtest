@@ -10,8 +10,11 @@ Test files for upload tests, built in memory: valid files of a given kind and si
 How a run uses them (common/upload.py):
   - at Start, each kind and size the ticked tests need is built once (prepare), before any user starts, so building
     doesn't slow the first users or show in their timings;
-  - every upload takes a copy with a unique id stamped in (file_bytes): the STL header, the PDF's /ID, a PNG text
-    chunk. Same size, different hash, so nothing on the server can skip a file it has "already seen";
+  - every upload gets the file with a unique id stamped in (file_body): the STL header, the PDF's /ID, a PNG text
+    chunk. Same size, different hash, so nothing on the server can skip a file it has "already seen". The stamp
+    only replaces a few bytes at a fixed place, so an upload doesn't copy the file: it reads the shared base file
+    and swaps in its stamp while sending (FileBody). Before, each upload in flight held its own copy, and case C
+    (18 uploads of 15 MB at once) took Locust to about 1.1 GB;
   - at Stop the built files are dropped (clear). Nothing is written to disk.
 
 The content is hard to compress (random filler, noise pixels, varied vertices), like real files on the wire.
@@ -74,14 +77,16 @@ def _build_stl(size):
     return b"".join(parts)
 
 
+# A stamp is (offset, bytes): the bytes that replace the same number of bytes of the base file at that offset.
+
 def _stamp_stl(base, file_id):
-    header = f"Rata load test {file_id}".encode().ljust(80, b" ")
-    return header + base[80:]
+    return 0, f"Rata load test {file_id}".encode()[:80].ljust(80, b" ")
 
 
 # ---------------------------------------------------------------------------------------------------- PDF
 
 _PDF_ID_PLACEHOLDER = b"0" * 32
+_PDF_ID = b"<%s> <%s>" % (_PDF_ID_PLACEHOLDER, _PDF_ID_PLACEHOLDER)
 
 
 def _pdf(filler_len, filler):
@@ -125,8 +130,9 @@ def _build_pdf(size):
 
 def _stamp_pdf(base, file_id):
     # The /ID placeholder has a fixed length, so replacing it keeps every offset in the xref table right.
+    # The /ID is in the trailer, at the end of the file: search from there.
     stamp = file_id.encode()[:32].ljust(32, b"0")
-    return base.replace(b"<%s> <%s>" % (_PDF_ID_PLACEHOLDER, _PDF_ID_PLACEHOLDER), b"<%s> <%s>" % (stamp, stamp), 1)
+    return base.rfind(_PDF_ID), b"<%s> <%s>" % (stamp, stamp)
 
 
 # ---------------------------------------------------------------------------------------------------- PNG
@@ -166,9 +172,7 @@ def _build_png(size):
 
 
 def _stamp_png(base, file_id):
-    start = 8 + 25  # after the signature and IHDR
-    old = _png_id_chunk("")
-    return base[:start] + _png_id_chunk(file_id) + base[start + len(old):]
+    return 8 + 25, _png_id_chunk(file_id)  # after the signature and IHDR; the id is padded, so same length
 
 
 # ---------------------------------------------------------------------------------------------------- bin
@@ -178,8 +182,7 @@ def _build_bin(size):
 
 
 def _stamp_bin(base, file_id):
-    stamp = file_id.encode()[:len(base)]
-    return stamp + base[len(stamp):]
+    return 0, file_id.encode()[:len(base)]
 
 
 KINDS = {
@@ -200,10 +203,50 @@ def prepare(kind, size_mb):
     return _built[key]
 
 
-def file_bytes(kind, size_mb):
-    """One file to upload: the built file with a unique id stamped in (built now if Start didn't)."""
+class FileBody:
+    """One upload's file: the shared base file with this upload's stamp, read in pieces as it is sent.
+
+    It holds no copy of the file. requests sends it with Content-Length (it has a length), in pieces of a few KB,
+    so an upload in flight only adds those pieces to memory, whatever the file size.
+    """
+
+    def __init__(self, base, offset, stamp):
+        if offset < 0 or offset + len(stamp) > len(base):
+            raise ValueError("the stamp doesn't fit in the file")
+        self._base, self._offset, self._stamp, self._position = memoryview(base), offset, stamp, 0
+
+    def __len__(self):
+        return len(self._base)
+
+    def tell(self):
+        return self._position
+
+    def seek(self, position, whence=0):
+        start = {0: 0, 1: self._position, 2: len(self)}[whence]
+        self._position = min(max(0, start + position), len(self))
+        return self._position
+
+    def read(self, size=-1):
+        start = self._position
+        end = len(self) if size is None or size < 0 else min(len(self), start + size)
+        self._position = end
+        piece = bytearray(self._base[start:end])
+        # Put in the part of the stamp that falls in this piece.
+        low, high = max(start, self._offset), min(end, self._offset + len(self._stamp))
+        if low < high:
+            piece[low - start:high - start] = self._stamp[low - self._offset:high - self._offset]
+        return bytes(piece)
+
+
+def file_body(kind, size_mb):
+    """One file to upload, with a unique id stamped in, as a FileBody (built now if Start didn't)."""
     base = prepare(kind, size_mb)
-    return KINDS[kind][1](base, uuid.uuid4().hex)
+    return FileBody(base, *KINDS[kind][1](base, uuid.uuid4().hex))
+
+
+def file_bytes(kind, size_mb):
+    """The same as bytes (a full copy: for checks, not for uploads)."""
+    return file_body(kind, size_mb).read()
 
 
 def clear():

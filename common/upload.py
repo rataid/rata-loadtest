@@ -34,9 +34,8 @@ from common.start_checks import start_check
 GRAPHQL_TIMEOUT = (10, 60)
 UPLOAD_TIMEOUT = (10, 120)
 
-# The most the size fields take. Every upload in flight holds its file in memory on the Locust VM (and building a
-# file needs about 5 times its size for a moment), so a typo like 1500 for 15 could use up the VM's memory and take
-# the shared dashboard down. A bigger file couldn't pass anyway: Cloudflare rejects requests over 100 MB.
+# The most the size fields take. The file is built in memory at Start (about 5 times its size for a moment; the
+# uploads then share it), so a typo like 1500 for 15 could use up the VM's memory and take the shared dashboard down. A bigger file couldn't pass anyway: Cloudflare rejects requests over 100 MB.
 MAX_FILE_MB = 100
 MAX_PARALLEL = 10
 SANDBOX_PROXY = "https://proxy-sandbox-dynamic.rata.id"
@@ -86,7 +85,7 @@ def _upload_limits(start):
                 "sandbox proxy already refuses over 30 MB), and files that big could use up the Locust VM's memory.")
     if parallel is not None and parallel > MAX_PARALLEL:
         return (f"upload-parallel is {parallel:g}: the most is {MAX_PARALLEL} (Stackboard uploads 3 at a time). "
-                "Every upload in flight holds its file in memory on the Locust VM.")
+                "More at once would measure the Locust VM's own network and CPU rather than the server.")
     return None
 
 
@@ -167,7 +166,7 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
     url, route = upload_target(presigned["uploadUrl"], proxy_endpoint)
     with client.put(
         url,
-        data=(body := files.file_bytes(file_kind, size_mb)),
+        data=(body := files.file_body(file_kind, size_mb)),  # read in pieces: no copy of the file per upload
         headers={"Content-Type": mime_type},
         name=f"2 PUT {route} ({size_mb:g} MB)",
         timeout=UPLOAD_TIMEOUT,
