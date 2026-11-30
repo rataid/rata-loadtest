@@ -5,6 +5,15 @@ on:
     branches:
       - dev
   workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment target environment (sandbox | beta | production)'
+        required: true
+        type: choice
+        options:
+          - sandbox
+          - beta
+          - production
 
 env:
   IMAGE_NAME: registry.rata.id/rata-loadtest
