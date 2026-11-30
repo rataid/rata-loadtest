@@ -7,6 +7,7 @@ dashboard shows:
   - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload limits;
   - the "Load test running" status: who, what, and that a refused Start doesn't change it;
   - a run stopping by itself when its users are done, and at its Run time even after it was edited;
+  - that Locust's page is told about such a stop (it stops refreshing at the first state other than running);
   - the Test data tab and CSVs, also after a Locust restart (the file from RATA_TEST_DATA_FILE);
   - the order list's row count in the log, once per run.
 The scripts added to the page run in a browser, so they aren't covered here: after a Locust upgrade, open the
@@ -19,6 +20,7 @@ Run it with tools/check.ps1 or tools/check.sh (inside the Locust image, with the
 import os
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +29,22 @@ from _check_helpers import Checks, fake_token, start_fake_target, start_locust, 
 TARGET_PORT, WEB_PORT = 18200, 18201
 TARGET = f"http://127.0.0.1:{TARGET_PORT}"
 STL, ORDERS = "StlPresignUploadUser", "OrderListUser"
+
+
+def page_states(dash, answered, after=0.02):
+    """The states Locust's page is given during a run whose Start was answered at `answered` (time.monotonic()).
+
+    The page asks for stats/requests every 2 s from the moment Start is answered. At the first state other than
+    "spawning" or "running" it stops asking, so the last state here is what the page shows from then on.
+    `after` stands for the network: the time the answer and the next request take to travel.
+    """
+    seen = []
+    for tick in range(1, 31):
+        time.sleep(max(0.0, answered + after + 2 * tick - time.monotonic()))
+        seen.append(dash.json("/stats/requests")["state"])
+        if seen[-1] not in ("spawning", "running"):
+            break
+    return seen
 
 
 def main():
@@ -87,6 +105,9 @@ def main():
         c.section("an upload run")
         # The token is pasted with the quotes the browser console prints around it.
         answer = dash.swarm(upload_form(2, rata_token=f"'{token}'", run_time="60s", profile="check"))
+        answered, page = time.monotonic(), {}
+        watching = threading.Thread(target=lambda: page.update(states=page_states(dash, answered)), daemon=True)
+        watching.start()
         c.check("Start is accepted", answer.get("success") is True, answer)
         status = wait_for(lambda: dash.running() and dash.status(), 15) or {}
         c.check("the status shows who runs what, and until when",
@@ -94,6 +115,10 @@ def main():
                  status.get("profile")) == ("check", [STL], "1", 60, "check"), status)
         c.check("the run stops by itself when its user is done", wait_for(lambda: not dash.running(), 40))
         c.check("... and the status has the end time", bool(dash.status().get("ended_at")), dash.status())
+        # A stop passes through "cleanup". This is the first stop of this Locust, when that takes longest (about
+        # 50 ms), and the page asks in that moment: left on "cleanup", it would show a Stop button for good.
+        watching.join(60)
+        c.check("Locust's page is told the run has stopped", (page.get("states") or [None])[-1] == "stopped", page)
         stats = dash.json("/stats/requests")
         rows = {row["name"]: (row["num_requests"], row["num_failures"]) for row in stats["stats"]}
         c.check("2 files uploaded in 1 batch, no failures",

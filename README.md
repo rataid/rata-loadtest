@@ -25,7 +25,8 @@ rata-loadtest/
 │                          start_checks.py lets a module refuse a Start with a reason;
 │                          dashboard.py shows only the ticked test's custom parameters, one test per run;
 │                          run_status.py the run-by field and the "Load test running" bar;
-│                          autostop.py stops a run when every user has finished its work;
+│                          autostop.py stops a run when every user has finished its work, and makes sure
+│                          Locust's page shows that it stopped;
 │                          test_data.py lists the test data created (Test data tab, CSV) for cleanup
 ├── unit_tests/            unit tests of the shared code (common/, vm/): pytest, a few seconds
 ├── vm/                    Locust VM setup: always runs the latest tests from master
