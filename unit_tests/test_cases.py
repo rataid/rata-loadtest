@@ -91,5 +91,6 @@ def test_the_stl_cases_match_the_readme():
     values = case_values(config.CASES)
     assert {case: (v["user_count"], v["spawn_rate"], v["upload_files_per_batch"], v["upload_file_mb"])
             for case, v in values.items()} == {"A normal": (3, 3, 25, 15.0), "B busy": (6, 6, 60, 15.0),
-                                                "C worst": (6, 6, 160, 15.0)}
+                                                "C worst": (6, 6, 160, 15.0), "D 30 at once": (10, 10, 60, 15.0),
+                                                "E 36 at once": (12, 12, 60, 15.0)}
     json.dumps(values)  # the page gets them as JSON

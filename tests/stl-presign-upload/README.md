@@ -25,7 +25,7 @@ For this test:
 
 ## Start a case in the Locust dashboard
 
-- **`stl-case`:** choose the case (`A normal`, `B busy`, `C worst`). It fills in Number of users, Ramp up, the
+- **`stl-case`:** choose the case (`A normal`, `B busy`, `C worst`, `D 30 at once`, `E 36 at once`). It fills in Number of users, Ramp up, the
   `upload-*` fields, and under Advanced options Run time and Profile (`stl-caseB-<today>`), from the table below.
   Host is never filled. Start refuses if you change one of
   them afterwards; to run other values, choose `custom` and type them yourself.
@@ -69,9 +69,15 @@ One Locust user is one patient's drop, so one person with 3 patients at once is 
 | A normal | 1 person, 3 patients at once | 3 | 3/s | 25 | 15 | 15m | 75 files, about 1.1 GB |
 | B busy | 2 people, 3 patients each | 6 | 6/s | 60 | 15 | 20m | 360 files, about 5.3 GB |
 | C worst | 2 people, 3 of the largest patients each | 6 | 6/s | 160 | 15 | 40m | 960 files, about 14 GB |
+| D 30 at once | Capacity: 30 uploads at the same time | 10 | 10/s | 60 | 15 | 30m | 600 files, about 8.8 GB |
+| E 36 at once | Capacity: 36 uploads at the same time (about the worst case of the Aligner imprint form) | 12 | 12/s | 60 | 15 | 30m | 720 files, about 10.5 GB |
+
+B, D and E measure the proxy's CPU at 18, 30 and 36 uploads at the same time (users × `upload-parallel` 3). For
+these, run the proxy with a fixed number of pods (no scaling during the run) and read the total CPU of all pods
+with a 1-minute rate, plus CPU throttling: a 5-minute rate hides short bursts.
 
 Run time is a cap with room to spare: case A on 2026-11-30 uploaded about 11 MB/s in total, so B takes about
-8 minutes and C about 22. The cases are in `_config.py` (`CASES`); change them there and in this table together.
+8 minutes, C about 22, D about 14 and E about 16. The cases are in `_config.py` (`CASES`); change them there and in this table together.
 
 Run them in order and stop if one fails: B only after A passes, C only after B.
 To find how far above real use the setup goes, B can be repeated with more users (e.g. 12, then 20), only if agreed
@@ -124,7 +130,7 @@ If `base` stays flat while the proxy carries the load, that shows the presign ch
 
 For the report:
 - Set the Grafana time range to the test window.
-- Take one screenshot per case (A, B, C), next to the Locust results for that case.
+- Take one screenshot per case (A to E), next to the Locust results for that case.
 
 ## Rehearsal on your own machine
 
@@ -149,7 +155,8 @@ Everything uses resource key `loadtest_presign|file_asset_id`:
 - **Bucket:** files are under `loadtest-presign/file/...` in `assets-dynamic-dev`.
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
-Nothing is deleted automatically. All three cases together leave about 20 GB (1,395 files), so clean up afterwards.
+Nothing is deleted automatically. Cases A, B and C together leave about 20 GB (1,395 files), D and E another
+19 GB (1,320 files), so clean up afterwards.
 
 **What to delete:** the dashboard lists every file the test put in storage, from the moment its upload succeeded
 (also when the run was stopped right after).
@@ -180,3 +187,5 @@ Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `
 | A | 3 | 25 | 15 MB | | | | | | | |
 | B | 6 | 60 | 15 MB | | | | | | | |
 | C | 6 | 160 | 15 MB | | | | | | | |
+| D | 10 | 60 | 15 MB | | | | | | | |
+| E | 12 | 60 | 15 MB | | | | | | | |

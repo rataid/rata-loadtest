@@ -43,6 +43,12 @@ CASES = {
                "profile": "stl-caseB-{date}"},
     "C worst": {"user_count": 6, "spawn_rate": 6, "upload-files-per-batch": 160, **_CASE, "run_time": "40m",
                 "profile": "stl-caseC-{date}"},
+    # Capacity runs (Dec 2026): more uploads at the same time than B, to measure the proxy's CPU per upload at once.
+    # E is about the worst case of the Aligner imprint form (8 people in the busiest hour, up to 4 STL each).
+    "D 30 at once": {"user_count": 10, "spawn_rate": 10, "upload-files-per-batch": 60, **_CASE, "run_time": "30m",
+                     "profile": "stl-caseD-{date}"},
+    "E 36 at once": {"user_count": 12, "spawn_rate": 12, "upload-files-per-batch": 60, **_CASE, "run_time": "30m",
+                     "profile": "stl-caseE-{date}"},
 }
 
 
