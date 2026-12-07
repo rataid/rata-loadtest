@@ -11,10 +11,12 @@ Importing it adds the shared form fields once, however many tests import it:
 and what every run gets:
   - checks when Start is pressed (common/start_checks.py): one user class, run-by, a token that hasn't expired;
   - the run stops by itself when every user has finished its work (common/autostop.py);
-  - the "Test data" tab and CSV with what the run created, for cleanup (common/test_data.py).
+  - the "Test data" tab and CSV with what the run created, for cleanup (common/test_data.py, on
+    common/record_list.py; download tests add a "Downloads" tab the same way, common/download_log.py).
 
 File upload tests also import common.upload (the upload-* fields and the presigned upload steps), and list page
-tests common.table (the table-* fields, paging and search). They aren't imported here, so their fields only
+tests common.table (the table-* fields, paging and search), and tests that open files through the proxy
+common.download (the download-* fields and the two steps of an open). They aren't imported here, so their fields only
 appear when such a test is loaded.
 """
 

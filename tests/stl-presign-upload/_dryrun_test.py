@@ -210,7 +210,7 @@ def main(only):
                 setattr(upload_mod, key, value)
             runner.start(users, spawn_rate=users)
             result = types.SimpleNamespace()
-            listed_before = len(test_data._records)
+            listed_before = len(test_data.LIST.records)
             if stop_at is not None:
                 gevent.sleep(stop_at)
                 runner.stop()
@@ -223,7 +223,7 @@ def main(only):
                 runner.stop()
             result.rows, result.errors = snapshot(env)
             result.state = fetch_state(base)
-            result.listed = test_data._records[listed_before:]  # rows for the "Test data" tab
+            result.listed = test_data.LIST.records[listed_before:]  # rows for the "Test data" tab
             runner.quit()
             for key, value in saved.items():
                 setattr(upload_mod, key, value)

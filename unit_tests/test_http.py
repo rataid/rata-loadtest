@@ -81,3 +81,32 @@ def test_gql_post_fails_on_an_answer_that_is_not_graphql():
     assert ask(Answer(is_json=False, text="<html><title>Just a moment...</title></html>")) == (
         None, "status 200, not JSON: Just a moment...")
     assert ask(Answer(body=[1, 2])) == (None, "status 200, unexpected answer")
+
+
+def ask_requiring(answer, require):
+    client = types.SimpleNamespace(post=lambda *_args, **_kwargs: answer)
+    return gql_post(client, "name", "query", {}, "asset", {}, 1, require=require), answer.failed
+
+
+def test_gql_post_with_required_fields():
+    full = {"id": "a1", "url": "https://proxy.test/x"}
+    assert ask_requiring(Answer(body={"data": {"asset": full}}), ("url",)) == (full, False)
+    # The asset came back, but without what the test needs: a failure, named after the missing field.
+    assert ask_requiring(Answer(body={"data": {"asset": {"id": "a1", "url": None}}}), ("url",)) == (
+        None, "no asset.url in the answer")
+    assert ask_requiring(Answer(body={"data": {"asset": {"id": "a1"}}}), ("url",)) == (
+        None, "no asset.url in the answer")
+    assert ask_requiring(Answer(body={"data": {"asset": [1]}}), ("url",)) == (None, "no asset.url in the answer")
+    # Without `require` a null field is fine, as before.
+    assert ask_requiring(Answer(body={"data": {"asset": {"url": None}}}), ()) == ({"url": None}, False)
+
+
+def test_error_kinds_names_the_cause_without_the_message():
+    from common.http import error_kinds
+
+    class ReadTimeoutError(Exception):
+        pass
+
+    inner = ReadTimeoutError("https://proxy.test/x?X-Amz-Signature=secret: read timed out")
+    assert error_kinds(ConnectionError(inner)) == "ConnectionError (ReadTimeoutError)"
+    assert error_kinds(ValueError("plain")) == "ValueError"

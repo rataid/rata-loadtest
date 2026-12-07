@@ -19,7 +19,8 @@ A check gets the Start that was pressed (class Start below) and returns the reas
 
 Today's checks: every number field holds a number and Host is a web address (below; they run first, so the other
 checks can count on that), exactly one user class (common/dashboard.py), run-by filled in (common/run_status.py), a token that is filled in and
-not expired (common/auth.py), upload sizes within their limits (common/upload.py).
+not expired (common/auth.py), upload sizes within their limits (common/upload.py), download settings that can work
+(common/download.py).
 """
 
 import logging

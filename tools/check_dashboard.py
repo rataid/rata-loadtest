@@ -4,12 +4,13 @@ Nothing is sent to sandbox or any real service.
 
 It presses Start, Update and Stop the way the dashboard's forms do (the same form fields) and reads what the
 dashboard shows:
-  - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload limits, a chosen
+  - the Start checks: one user class, run-by, a token that is there and hasn't expired, upload and download limits, a chosen
     case's values;
   - the "Load test running" status: who, what, and that a refused Start doesn't change it;
   - a run stopping by itself when its users are done, and at its Run time even after it was edited;
   - that Locust's page is told about such a stop (it stops refreshing at the first state other than running);
-  - the Test data tab and CSVs, also after a Locust restart (the file from RATA_TEST_DATA_FILE);
+  - the Test data tab and CSVs, also after a Locust restart (the file from RATA_TEST_DATA_FILE), and the Downloads
+    tab next to it;
   - the order list's row count in the log, once per run.
 The scripts added to the page run in a browser, so they aren't covered here: after a Locust upgrade, open the
 start form once (vm/README.md).
@@ -29,7 +30,12 @@ from _check_helpers import Checks, fake_token, start_fake_target, start_locust, 
 
 TARGET_PORT, WEB_PORT = 18200, 18201
 TARGET = f"http://127.0.0.1:{TARGET_PORT}"
-STL, ORDERS = "StlPresignUploadUser", "OrderListUser"
+STL, ORDERS, STLDL = "StlPresignUploadUser", "OrderListUser", "StlProxyDownloadUser"
+
+
+def tab(stats, key):
+    """The rows of an added tab (common/record_list.py) in a /stats/requests answer."""
+    return next(entry["data"] for entry in stats["extended_stats"] if entry["key"] == key)
 
 
 def page_states(dash, answered, after=0.02):
@@ -74,9 +80,20 @@ def main():
                 status == 200 and "rata-run-status" in page and f'"{ORDERS}": ["table_"]' in page
                 and f'"{STL}": ["stl_case", "upload_proxy_endpoint", "upload_"]' in page)
         c.check("the case dropdown's script has the STL cases", '"stl_case": {"A normal": {"user_count": 3' in page)
+        c.check("the STL download test shows its fields: case, download, the upload size and proxy",
+                f'"{STLDL}": ["stldl_case", "download_", "upload_file_mb", "upload_proxy_endpoint"]' in page)
         c.check("rata-token and run-by are the shared fields", 'var COMMON = ["rata_token", "run_by"];' in page)
         c.check("both test data downloads are offered",
                 "./test-data/csv?run=latest" in page and '"./test-data/csv"' in page)
+        c.check("the Downloads tab and its CSVs are there too, next to Test data (not instead of it)",
+                '"key": "downloads"' in page and '"key": "test-data"' in page
+                and "./downloads/csv?run=latest" in page and '"./downloads/csv"' in page)
+        status, text = dash.get("/downloads/csv")
+        c.check("the opened files CSV links are named without repeating 'download'",
+                "Download opened files CSV (latest run)" in page and "Download downloads" not in page)
+        c.check("the opened files CSV answers with its columns",
+                status == 200 and text.startswith("Run started,Time,Test,User,Asset id,URL (without signature)"),
+                (status, text[:80]))
 
         c.section("Start is refused, with the reason")
 
@@ -111,6 +128,9 @@ def main():
                 upload_form(2, upload_wait_seconds=""))
         refused("a case chosen, with a value changed", 'stl-case is "B busy", but upload-files-per-batch is 30',
                 upload_form(30, stl_case="B busy", user_count=6, spawn_rate=6, upload_file_mb="15"))
+        # Users sharing a file can get the same signed link in the same second: Cloudflare answers it from its cache.
+        refused("download-files fewer than the users", "download-files is 1, fewer than the 2 users",
+                form(user_classes=STLDL, user_count=2, spawn_rate=2, download_files="1", upload_proxy_endpoint=TARGET))
         c.check("a refused Start leaves no run behind", dash.status() == {"running": False}, dash.status())
 
         c.section("an upload run")
@@ -134,7 +154,7 @@ def main():
         rows = {row["name"]: (row["num_requests"], row["num_failures"]) for row in stats["stats"]}
         c.check("2 files uploaded in 1 batch, no failures",
                 (rows.get("2 PUT proxy (0.2 MB)"), rows.get("batch of 2 files")) == ((2, 0), (1, 0)), rows)
-        listed = stats["extended_stats"][0]["data"]
+        listed = tab(stats, "test-data")
         c.check("the Test data tab lists both files with their asset",
                 len(listed) == 2 and all(row["row"] == "created" and row["asset"] for row in listed), listed)
         c.check("both CSV downloads have the 2 files",
@@ -186,7 +206,7 @@ def main():
     c.section("after a Locust restart")
     locust, dash = start_locust(WEB_PORT, ["-f", "tests", "--class-picker"], env)
     try:
-        listed = dash.json("/stats/requests")["extended_stats"][0]["data"]
+        listed = tab(dash.json("/stats/requests"), "test-data")
         c.check("the Test data tab still lists the 2 files", len(listed) == 2, listed)
         c.check("the CSV still has them", len(csv_lines(dash)) == 3, csv_lines(dash))
         answer = dash.swarm(upload_form(1))

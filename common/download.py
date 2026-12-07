@@ -1,0 +1,313 @@
+"""
+Shared by the tests that open (view or download) files through the Linode assets proxy, the way Stackboard's
+preview does: ask the gateway for the asset's `url` (a fresh signed link on the proxy), then GET the whole file.
+
+Import it from such a test (`from common.download import ...`). Importing it adds the download fields to the form
+once, however many tests import it. common/__init__.py doesn't import it, so the fields only appear when such a test
+is loaded.
+
+  --download-files            files uploaded once per run, one per user               0 = one per user; at most MAX_FILES
+  --download-opens-per-user   files each user opens, one after another; then done     0 = repeat until stopped
+  --download-pause-seconds    pause between two opens of one user
+
+Per open (`open_file`):
+  1. asset(id) { url size }      (GraphQL, gateway, with the token)
+  2. GET url                     (proxy -> bucket, no token: the link is the permission)
+The body is read in pieces and thrown away: nothing is kept in memory or written to disk. Its byte count is checked
+against the asset's size, so a cut-off download is a failure.
+
+The files to open are uploaded once per run, by the first user that asks (`TestFiles`); the other users wait for it.
+Each user then gets a file of its own (`TestFiles.assign`) and opens only that one.
+
+Cache: on sandbox the proxy sits behind Cloudflare, which caches its answers (a cache rule for this host). Its
+cache key is the whole URL, signature included (measured 2026-12-06/07: the same signed URL twice gave
+`cf-cache-status: HIT`; two different signed URLs for the same file both reached Linode, with different
+x-amz-request-ids). A signed link has no random part: it depends on the file, the second it was signed in and its
+expiry (getSignedUrlByPath, AWS SDK v3). So two requests for the same file's link in the same second get the same
+URL, and the second download is a HIT that never reaches the proxy. Hence:
+  - one file per user (download-files 0, or at least the number of users; Start refuses fewer), so users never
+    share a link;
+  - a user asks for its next link at least LINK_SPACING_SECONDS after the previous one was answered (`LinkClock`);
+    a 15 MB download takes longer anyway, this only waits after a fast one (a small rehearsal file).
+As a safeguard, step 2's row is split by Cloudflare's answer (`cache_status`): its own value, "(MISS)", "(HIT)",
+"(DYNAMIC)", "(EXPIRED)", "(BYPASS)", ..., and "(none)" without the header. A HIT (or another answer served from
+Cloudflare's cache: STALE, UPDATING, REVALIDATED) means the proxy didn't send that file, so the run's proxy CPU is
+not valid.
+"""
+
+import math
+import re
+import time
+from types import SimpleNamespace
+
+import gevent
+from gevent.event import Event
+from locust import events
+
+from common import download_log
+from common.http import error_kinds, failure_reason, gql_post
+from common.start_checks import start_check
+
+GRAPHQL_TIMEOUT = (10, 60)
+# (connect, no progress) in seconds: the read timeout counts from the last piece received, so a slow but moving
+# download is fine and a stalled one fails.
+DOWNLOAD_TIMEOUT = (10, 60)
+CHUNK_BYTES = 1024 * 1024
+MAX_FILES = 20  # each one is a 15 MB file left in the bucket per run, so also the most users of a download run
+CACHE_HEADER = "cf-cache-status"
+# The backend signs links to the second: two links for the same file at least this far apart always differ.
+LINK_SPACING_SECONDS = 1.0
+
+ASSET_QUERY = """
+query Asset($id: Cuid!) {
+  asset(id: $id) { id name ext size url }
+}
+"""
+
+
+@events.init_command_line_parser.add_listener
+def _download_fields(parser):
+    parser.add_argument("--download-files", type=int, default=0,
+                        help="Download tests, optional: files uploaded once at Start, one per user (0 = as many as "
+                             f"users; at most {MAX_FILES}, never fewer than users: two users on one file can get the "
+                             "same signed link in the same second, which Cloudflare then answers from its cache)")
+    parser.add_argument("--download-opens-per-user", type=int, default=20,
+                        help="Download tests, optional: files each user opens, one after another; then it is done "
+                             "(0 = repeat until stopped)")
+    # Float default: the dashboard converts what you type with the type of the default, so 0 would refuse "0.5".
+    parser.add_argument("--download-pause-seconds", type=float, default=0.0,
+                        help="Download tests, optional: pause between two opens of the same user, in seconds")
+
+
+def opens_files(user_classes):
+    """True when one of these user classes is a download test (it sets `opens_files = True`)."""
+    return any(getattr(user_class, "opens_files", False) for user_class in user_classes)
+
+
+@start_check
+def _download_limits(start):
+    """Start refuses download settings that can't work: fewer files than users, too many, negative values."""
+    if not opens_files(start.user_classes):
+        return None  # hidden fields are still sent, but nothing reads them
+    files, users = start.number("download_files"), start.number("user_count")
+    if files is not None and files < 0:
+        return f"download-files is {files:g}: use 0 (one file per user) or more."
+    if files is not None and files > MAX_FILES:
+        return (f"download-files is {files:g}: the most is {MAX_FILES}. Every file stays in the bucket after the "
+                "run.")
+    if files == 0 and users is not None and users > MAX_FILES:
+        return (f"download-files 0 means one file per user, and {users:g} users is more than {MAX_FILES} files. "
+                f"Use at most {MAX_FILES} users.")
+    if files and users is not None and files < users:
+        return (f"download-files is {files:g}, fewer than the {users:g} users: users sharing a file can get the "
+                "same signed link in the same second, and Cloudflare answers the second one from its cache (the "
+                "proxy never sees it). Use 0 (one file per user) or at least the number of users.")
+    opens = start.number("download_opens_per_user")
+    if opens is not None and opens < 0:
+        return f"download-opens-per-user is {opens:g}: use 0 (repeat until stopped) or more."
+    pause = start.number("download_pause_seconds")
+    if pause is not None and pause < 0:
+        return f"download-pause-seconds is {pause:g}: it can't be below 0."
+    return None
+
+
+def download_settings(opts):
+    """The download fields, kept within their limits also for runs Start doesn't check (headless, edited)."""
+    return SimpleNamespace(
+        files=max(0, min(opts.download_files, MAX_FILES)),  # 0 = one per user (files_to_upload)
+        opens_per_user=max(0, opts.download_opens_per_user),
+        pause_seconds=max(0.0, opts.download_pause_seconds),
+    )
+
+
+def files_to_upload(files, user_count):
+    """How many files to upload: `files` (download-files), or one per user when it is 0; 1 to MAX_FILES."""
+    return max(1, min(files or (user_count or 1), MAX_FILES))
+
+
+class LinkClock:
+    """Keeps one user's link requests apart: `wait()` before asking for a link, `mark()` once it is answered.
+
+    The backend signs to the second, so a request sent LINK_SPACING_SECONDS after the previous answer is signed in
+    a later second, and its link differs from the previous one even for the same file.
+    """
+
+    def __init__(self):
+        self.answered_at = None
+
+    def wait(self):
+        if self.answered_at is not None:
+            left = self.answered_at + LINK_SPACING_SECONDS - time.monotonic()
+            if left > 0:
+                gevent.sleep(left)
+
+    def mark(self):
+        self.answered_at = time.monotonic()
+
+
+def size_label(size_kb):
+    """The asset's size (KB, as the backend stores it) as a short MB label for a row name: 15360 -> "15"."""
+    mb = (size_kb or 0) / 1024
+    return f"{round(mb, 1):g}"
+
+
+def same_size(received, size_kb):
+    """True when `received` bytes match the asset's size, which the backend stores in whole KB, rounded up."""
+    if size_kb is None:
+        return True  # nothing to compare with
+    return math.ceil(received / 1024) == size_kb
+
+
+def cache_status(headers):
+    """Cloudflare's answer about its cache, for a row name: its value as sent ("HIT", "MISS", "DYNAMIC", "EXPIRED",
+    "BYPASS", ...), "none" without the header (or without an answer at all).
+
+    Cloudflare's values are a small, fixed set of words, so the rows still group well. A value that isn't one word of
+    letters is "unexpected", so an odd header can't split the table. Only the status: never the Age or anything else
+    that changes per request.
+    """
+    value = ""
+    for key, text in (headers or {}).items():
+        if key.lower() == CACHE_HEADER:
+            value = (text or "").strip().upper()
+            break
+    if not value:
+        return "none"
+    return value if re.fullmatch(r"[A-Z]{1,20}", value) else "unexpected"
+
+
+def download(client, url, name, size_kb=None, timeout=None, chunk_bytes=CHUNK_BYTES, log=None):
+    """GET the whole file at `url` and throw it away. Returns the bytes received, or None after recording a failure.
+
+    The row is `name` plus Cloudflare's cache status: "2 GET proxy 15 MB (MISS)", "(DYNAMIC)", "(none)", ... Its time
+    is until the last byte, not until the headers; its length is the bytes received. A failure names the status and
+    a short summary, never the URL (it holds a signature).
+
+    Every download, also a failed one or one Stop cut off, is listed on the Downloads tab (common/download_log.py),
+    with `log` ({test, user, asset}) and without the URL's signature.
+    """
+    started = time.perf_counter()
+    received = 0
+    timeout = timeout or DOWNLOAD_TIMEOUT
+    outcome = {"status": 0, "headers": None, "cache": "none", "result": "stopped"}  # "stopped" unless it ends
+
+    def fail(res, reason):
+        res.failure(reason)
+        outcome["result"] = reason
+
+    try:
+        with client.get(url, name=name, timeout=timeout, stream=True, catch_response=True) as res:
+            # The headers are here (or there was no answer at all: "none"); the row is reported when the block ends.
+            headers = getattr(res, "headers", None)
+            outcome.update(status=res.status_code, headers=headers, cache=cache_status(headers))
+            res.request_meta["name"] = f"{name} ({outcome['cache']})"
+            try:
+                if res.status_code != 200:
+                    return fail(res, failure_reason(res))
+                try:
+                    for piece in res.iter_content(chunk_size=chunk_bytes):
+                        received += len(piece)
+                except Exception as error:  # noqa: BLE001  (cut off mid-body: timeout, reset, short body)
+                    return fail(res, f"cut off after {received // (1024 * 1024)} MB: {error_kinds(error)}")
+                finally:
+                    res.request_meta["response_time"] = (time.perf_counter() - started) * 1000
+                    res.request_meta["response_length"] = received
+                expected = res.headers.get("Content-Length")
+                if expected is not None and expected.isdigit() and int(expected) != received:
+                    return fail(res, "incomplete download (fewer bytes than Content-Length)")
+                if not same_size(received, size_kb):
+                    return fail(res, "size differs from the asset's size")
+                res.success()
+                outcome["result"] = "ok"
+                return received
+            finally:
+                if getattr(res, "raw", None) is not None:  # no raw when there was no answer at all
+                    res.close()  # give the connection back; Stop may cut the read off
+    finally:
+        download_log.record_download(url, outcome["headers"], outcome["status"], outcome["cache"], received,
+                                     time.perf_counter() - started, outcome["result"], **(log or {}))
+
+
+def open_file(client, auth, asset_id, clock, step=1, test="", user=""):
+    """Open one file like Stackboard's preview: its signed link (row `step`), then the file (row `step + 1`).
+
+    `clock` is the user's LinkClock: it keeps two of its link requests a second apart. `test` and `user` name the
+    download on the Downloads tab. True when the whole file arrived.
+    """
+    # The backend answers url null when it can't sign the link (asset.resolver.ts): then there is nothing to open,
+    # so step 1 counts as failed.
+    clock.wait()
+    try:
+        asset = gql_post(client, f"{step} asset url", ASSET_QUERY, {"id": asset_id}, "asset", auth,
+                         GRAPHQL_TIMEOUT, require=("url",))
+    finally:
+        clock.mark()
+    if not asset:
+        return False
+    return download(client, asset["url"], f"{step + 1} GET proxy {size_label(asset.get('size'))} MB",
+                    size_kb=asset.get("size"), log={"test": test, "user": user, "asset": asset_id}) is not None
+
+
+class TestFiles:
+    """The files a download test opens: uploaded once per run, by the first user that asks.
+
+    `get(upload)` returns the asset ids. The first caller runs `upload()` (a function returning a list of asset
+    ids); the others wait until it has finished, also when it failed or was stopped (they then get what it got,
+    maybe nothing). `assign()` then gives a user its own file: call it once per user and keep the answer (the
+    files go round in turn, so users get different files while there are enough). A new run starts over
+    (test_start).
+    """
+
+    __test__ = False  # not a pytest test class
+
+    def __init__(self):
+        self.reset()
+        _all.append(self)
+
+    def reset(self):
+        self.ready = None  # Event once a user started the upload
+        self.ids = []
+        self.turn = 0
+        self.reported = False
+
+    def get(self, upload):
+        if self.ready is None:
+            # gevent switches only on I/O, so no other user can get between this check and the next line.
+            self.ready = ready = Event()
+            ids = []
+            try:
+                ids = list(upload() or [])
+            finally:
+                if self.ready is ready:  # not reset by a new run meanwhile
+                    self.ids = ids
+                ready.set()
+            return list(ids)
+        self.ready.wait()
+        return list(self.ids)
+
+    def assign(self):
+        """A file for a user to keep (its asset id): the next one in turn; None when there are none.
+        `self.turn` is then the user's number in this run (1, 2, ...), for the Downloads tab."""
+        if not self.ids:
+            return None
+        asset_id = self.ids[self.turn % len(self.ids)]
+        self.turn += 1
+        return asset_id
+
+    def report_none(self, environment):
+        """Once per run: say on the results page that there is nothing to open (the upload rows say why)."""
+        if self.reported:
+            return
+        self.reported = True
+        environment.events.request.fire(
+            request_type="SETUP", name="no file to open", response_time=0, response_length=0,
+            exception=RuntimeError("the test file upload failed (see rows 0.x): nothing to open"), context={})
+
+
+_all = []
+
+
+@events.test_start.add_listener
+def _new_run(**_kwargs):
+    for files in _all:
+        files.reset()

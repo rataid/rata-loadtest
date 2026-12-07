@@ -80,7 +80,7 @@ class StlPresignUploadUser(HttpUser):
             gevent.sleep(self.upload.wait_seconds)
 
     def upload_one(self, index, total):
-        """One STL file: presign, PUT through the proxy, create the asset. True when the asset was created."""
+        """One STL file: presign, PUT through the proxy, create the asset. The asset when it was created, else None."""
         return upload_file(
             self.client, self.auth,
             file_name=config.stl_file_name(index, total),

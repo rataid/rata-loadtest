@@ -21,6 +21,8 @@ Before writing anything, read:
   - `config.py` (`load_config(__file__)` for the test's `_config.py`);
   - `upload.py` + `files.py` (presigned file uploads, the `upload-*` fields, real STL/PDF/PNG/bin files);
   - `table.py` (Stackboard list pages, `TableUser`, the `table-*` fields);
+  - `download.py` (opening/downloading files through the proxy: `open_file()`, `TestFiles` uploaded once per run,
+    the `download-*` fields; reference `tests/stl-proxy-download/`);
   - `test_data.py` (the dashboard's **Test data** tab: data the test created, listed for a person to delete);
   - `dashboard.py` (shows only the ticked class's fields; Start needs exactly one ticked class);
   - `run_status.py` (the required `run-by` field, the "Load test running" bar, a confirm before Stop);

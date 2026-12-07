@@ -56,7 +56,13 @@ Collect these facts (the context form asks for them); most can't be read from th
      `default_file_mb` and `default_files_per_batch` so they're built before users start. Every test of a Stackboard list
      page (cursor paging, search box) subclasses `TableUser` from `common/table.py` (`table-rows`,
      `table-max-pages`, `table-search-terms`, …, and `show()` / `show_next_page()` / `show_search()`); it sets its
-     query, result field, `orderBy` and default search texts, and writes its tasks (tabs, filters). Share a field
+     query, result field, `orderBy` and default search texts, and writes its tasks (tabs, filters). Every test that
+     opens (views or downloads) files through the proxy uses `common/download.py` (`download-files`,
+     `download-opens-per-user`, `download-pause-seconds`, `open_file()` for the 2 steps, and `TestFiles` for the
+     files uploaded once per run, one per user so users never share a signed link); its user class sets
+     `opens_files = True`. Every download is listed on the dashboard's **Downloads** tab (`common/download_log.py`:
+     URL without its signature, cache status, request ids, a fingerprint of the full URL). A new tab with its own
+     rows, CSV and file uses `RecordList` (`common/record_list.py`), like the Test data and Downloads tabs. Share a field
      only when it means the same thing for every test that reads it.
    - **List the fields a test reads** in its config file (`FORM_FIELDS = ["table-"]` in `_config.py`), and set
      `form_fields = FORM_FIELDS` on its user class. Each entry is a field name or the start of one, in any spelling
@@ -72,7 +78,7 @@ Collect these facts (the context form asks for them); most can't be read from th
      choice), refuse the Start with a reason instead of failing during the run: add a check with `@start_check`
      (`common/start_checks.py`) in the shared module the field belongs to, or in the test's `_config.py` for a
      field of its own. The form shows the reason. Don't add a `before_request` of your own. Today: Host filled in, exactly one
-     user class, `run-by`, the token, `upload-file-mb` at most 100, `upload-parallel` at most 10, and Host and `upload-proxy-endpoint` both on a fake
+     user class, `run-by`, the token, `upload-file-mb` at most 100, `upload-parallel` at most 10, `download-files` at least the user count and at most 20 (0 = one per user), and Host and `upload-proxy-endpoint` both on a fake
      server on this machine or both not. Number fields
      are checked before yours: Start refuses text that isn't a number (`1,5` with a comma, an empty field), so a
      check can read them with `start.number()`.

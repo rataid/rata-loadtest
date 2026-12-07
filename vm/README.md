@@ -47,7 +47,8 @@ On the VM, in a new folder (e.g. `~/rata-loadtest-vm`):
      doesn't have.
    - Port: it publishes `8089`. Stop the current Locust container first, or change the port.
    - Test data list: kept in `/home/locust/test-data.csv` on the `locust-home` volume (`RATA_TEST_DATA_FILE`), so
-     it is still there after a restart.
+     it is still there after a restart. The Downloads tab's list goes next to it, `/home/locust/downloads.csv`
+     (`RATA_DOWNLOADS_FILE` names another file).
    - Locust version: `locustio/locust:2.47.0` is the version the tests are checked with. Tell the team before
      changing it.
 

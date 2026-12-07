@@ -143,8 +143,12 @@ def upload_settings(opts, default_file_mb, default_files_per_batch):
     )
 
 
-def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, size_mb, proxy_endpoint, test=""):
-    """Upload one file the way Stackboard does (3 steps). Returns True when its asset was created.
+def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, size_mb, proxy_endpoint, test="",
+                step_prefix=""):
+    """Upload one file the way Stackboard does (3 steps). Returns the created asset ({id, name, size}), or None.
+
+    `step_prefix` goes before the row names ("0." gives "0.1 generatePresignedUploadUrl", ...), for a test where
+    the upload is a setup step before its own steps 1, 2, ...
 
     The file is a valid file of `file_kind` ("stl", "pdf", "png", "bin"; see common/files.py) of `size_mb`, with a
     unique id stamped in. Every file that reaches storage is listed on the dashboard's "Test data" tab
@@ -154,12 +158,12 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
     """
     # 1. Ask the backend for an upload link.
     presigned = gql_post(
-        client, "1 generatePresignedUploadUrl", PRESIGN_MUTATION,
+        client, f"{step_prefix}1 generatePresignedUploadUrl", PRESIGN_MUTATION,
         {"input": {"resourceKey": resource_key, "fileName": file_name, "mimeType": mime_type}},
         "generatePresignedUploadUrl", auth, GRAPHQL_TIMEOUT,
     )
     if not presigned:
-        return False
+        return None
 
     # 2. PUT the file to that link, through the proxy like the frontend.
     #    Absolute URL, and no Authorization header: the link itself is the permission.
@@ -168,13 +172,13 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
         url,
         data=(body := files.file_body(file_kind, size_mb)),  # read in pieces: no copy of the file per upload
         headers={"Content-Type": mime_type},
-        name=f"2 PUT {route} ({size_mb:g} MB)",
+        name=f"{step_prefix}2 PUT {route} ({size_mb:g} MB)",
         timeout=UPLOAD_TIMEOUT,
         catch_response=True,
     ) as res:
         if res.status_code != 200:
             res.failure(failure_reason(res))
-            return False
+            return None
         res.success()
 
     # 3. Tell the backend the file is there, so it records the asset.
@@ -183,7 +187,7 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
     asset, answered = None, False
     try:
         asset = gql_post(
-            client, "3 createAssetFromKey", CREATE_ASSET_MUTATION,
+            client, f"{step_prefix}3 createAssetFromKey", CREATE_ASSET_MUTATION,
             {"input": {"key": presigned["key"], "resourceKey": resource_key}},
             "createAssetFromKey", auth, GRAPHQL_TIMEOUT,
         )
@@ -191,7 +195,7 @@ def upload_file(client, auth, file_name, file_kind, mime_type, resource_key, siz
     finally:
         test_data.record_upload(test, resource_key, presigned["key"], len(body), (asset or {}).get("id"),
                                 answered=answered)
-    return bool(asset)
+    return asset or None
 
 
 @events.test_start.add_listener
