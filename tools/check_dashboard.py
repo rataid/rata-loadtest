@@ -10,7 +10,7 @@ dashboard shows:
   - a run stopping by itself when its users are done, and at its Run time even after it was edited;
   - that Locust's page is told about such a stop (it stops refreshing at the first state other than running);
   - the Test data tab and CSVs, also after a Locust restart (the file from RATA_TEST_DATA_FILE), and the Downloads
-    tab next to it;
+    and Failed requests tabs next to it (a failed PUT listed with its cf-ray, page text and no signature);
   - the order list's row count in the log, once per run.
 The scripts added to the page run in a browser, so they aren't covered here: after a Locust upgrade, open the
 start form once (vm/README.md).
@@ -91,6 +91,9 @@ def main():
         status, text = dash.get("/downloads/csv")
         c.check("the opened files CSV links are named without repeating 'download'",
                 "Download opened files CSV (latest run)" in page and "Download downloads" not in page)
+        c.check("the Failed requests tab and its CSVs are there too",
+                '"key": "failed-requests"' in page and "./failed-requests/csv?run=latest" in page
+                and "Download failed requests CSV (latest run)" in page)
         c.check("the opened files CSV answers with its columns",
                 status == 200 and text.startswith("Run started,Time,Test,User,Asset id,URL (without signature)"),
                 (status, text[:80]))
@@ -200,6 +203,24 @@ def main():
         took = time.time() - started_at
         c.check("the edited run still stops at its Run time", bool(stopped) and 7.5 <= took <= 15, f"{took:.1f} s")
         c.check("the log says so", "Run time (8 s) is over: stopping the run" in dash.logs())
+
+        c.section("a failed upload")
+        seen["fail_puts"] = 1
+        answer = dash.swarm(upload_form(1))
+        c.check("a run whose PUT gets a 502 starts and stops by itself",
+                answer.get("success") is True and wait_for(dash.running, 15)
+                and bool(wait_for(lambda: not dash.running(), 40)), answer)
+        failed = [row for row in tab(dash.json("/stats/requests"), "failed-requests") if row.get("step")]
+        row = failed[0] if failed else {}
+        c.check("the Failed requests tab lists the PUT with its status, cf-ray, page text and seconds",
+                len(failed) == 1 and (row.get("step"), row.get("status"), row.get("ray")) == (
+                    "2 PUT proxy (0.2 MB)", 502, "0123456789abcdef-SIN")
+                and "127.0.0.1 Host Error" in row.get("body", "") and row.get("test") == STL
+                and isinstance(row.get("seconds"), (int, float)), failed)
+        status, text = dash.get("/failed-requests/csv?run=latest")
+        c.check("... and its CSV, without the link's signature",
+                status == 200 and text.startswith("Run started,Sent at,User class,Step") and "0123456789abcdef-SIN" in text
+                and "X-Amz-Signature=sig" not in text and "X-Amz-Signature" not in str(row), text[:300])
     finally:
         locust.stop()
 

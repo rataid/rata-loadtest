@@ -2,7 +2,8 @@
 A list of rows shown on its own dashboard tab, with CSV downloads, kept across Locust restarts in a CSV file.
 
 Used by the "Test data" tab (common/test_data.py: what the tests created, for cleanup) and the "Downloads" tab
-(common/download_log.py: every file a download test opened). Each list:
+(common/download_log.py: every file a download test opened), and the "Failed requests" tab (common/failure_log.py).
+Each list:
   - shows its newest rows on its tab (newest first, the last SHOWN_ROWS), optionally under a summary row;
   - offers "Download <csv_name> CSV (latest run)" and "(all runs)" under Download Data;
   - keeps every row in memory for this Locust process (column "Run started" tells the runs apart), and in a CSV

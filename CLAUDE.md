@@ -63,7 +63,10 @@ Collect these facts (the context form asks for them); most can't be read from th
      `opens_files = True`, and a test where only part of the users download (`tests/stl-proxy-mix`) also
      `download_share` (0.5 = half), so the limits count only those. Every download is listed on the dashboard's **Downloads** tab (`common/download_log.py`:
      URL without its signature, nginx's and Cloudflare's cache status, request ids, a fingerprint of the full URL). A new tab with its own
-     rows, CSV and file uses `RecordList` (`common/record_list.py`), like the Test data and Downloads tabs. Share a field
+     rows, CSV and file uses `RecordList` (`common/record_list.py`), like the Test data, Downloads and Failed requests tabs. Every failed request of every test is
+     listed on the **Failed requests** tab by itself (`common/failure_log.py`, from Locust's request event: time,
+     seconds, URL without its query, status, `cf-ray`, response headers and body start, scrubbed of signatures and
+     tokens); a test adds nothing for it. Share a field
      only when it means the same thing for every test that reads it.
    - **List the fields a test reads** in its config file (`FORM_FIELDS = ["table-"]` in `_config.py`), and set
      `form_fields = FORM_FIELDS` on its user class. Each entry is a field name or the start of one, in any spelling

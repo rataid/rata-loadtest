@@ -28,7 +28,8 @@ rata-loadtest/
 │                          run_status.py the run-by field and the "Load test running" bar;
 │                          autostop.py stops a run when every user has finished its work, and makes sure
 │                          Locust's page shows that it stopped;
-│                          test_data.py lists the test data created (Test data tab, CSV) for cleanup
+│                          test_data.py lists the test data created (Test data tab, CSV) for cleanup;
+│                          failure_log.py lists every failed request (Failed requests tab, CSV)
 ├── unit_tests/            unit tests of the shared code (common/, vm/): pytest, a few seconds
 ├── vm/                    Locust VM setup: always runs the latest tests from master
 │   └── README.md          one-time setup steps for SRE
@@ -164,10 +165,12 @@ The same steps for every test; the test's README gives the values (cases, settin
    - Press **Start** and note the time. If Start is refused, the form says why (e.g. two classes ticked, no
      Host, no `run-by`, an expired token, a value over its limit, Host on sandbox but the proxy on a fake server, a number typed with a comma: use a dot, `1.5`).
 4. **During the run:** watch the rows and the **Failures** tab (the test's README says what each means) and Grafana.
+   The **Failed requests** tab has each failed request on its own: when it was sent, how long it took, its `cf-ray`
+   (to find it in Cloudflare's or Traefik's logs), the response headers and the start of the body.
    Each user does a fixed amount of work. When every user is done, the run stops by itself and the bar turns grey
    ("Last run"). Press **Stop** only to end it early; a run set to repeat goes on until Stop or Run time.
 5. **After the run:** in **Download Data**, download the report, and the test data CSV (latest run) if the test
-   created data (also on the **Test data** tab). Take the Grafana screenshots, and save everything in the test's
+   created data (also on the **Test data** tab), and the failed requests CSV (latest run) if there were failures. Take the Grafana screenshots, and save everything in the test's
    `results/<date>/` with the report template filled in. Hand the test data CSV to whoever deletes it (the test's
    README, "After the test"). Don't wait long: the results stay on the dashboard until the next Start, or until
    the VM loads new tests (not sooner than 30 minutes after your run ended).

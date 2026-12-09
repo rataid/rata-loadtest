@@ -63,8 +63,9 @@ def start_fake_target(port):
     """A fake gateway (GraphQL) and proxy (PUT) on 127.0.0.1, answering the order list and the upload steps.
 
     Returns what it saw: {"auth": [Authorization headers of the GraphQL calls], "puts": n, "assets": n, "orders": n}.
+    Set its "fail_puts" to n to answer the next n PUTs with a Cloudflare-like 502 page (with a cf-ray header).
     """
-    seen = {"auth": [], "puts": 0, "assets": 0, "orders": 0}
+    seen = {"auth": [], "puts": 0, "assets": 0, "orders": 0, "fail_puts": 0}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -106,6 +107,18 @@ def start_fake_target(port):
             self.rfile.read(int(self.headers["Content-Length"]))
             with lock:
                 seen["puts"] += 1
+                fail = seen["fail_puts"] > 0
+                seen["fail_puts"] -= fail
+            if fail:
+                page = (b"<html><head><title>rata.id | 502: Bad gateway</title></head>"
+                        b"<body><div>127.0.0.1 Host Error</div></body></html>")
+                self.send_response(502)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("CF-RAY", "0123456789abcdef-SIN")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()

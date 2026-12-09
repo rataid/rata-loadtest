@@ -12,7 +12,9 @@ and what every run gets:
   - checks when Start is pressed (common/start_checks.py): one user class, run-by, a token that hasn't expired;
   - the run stops by itself when every user has finished its work (common/autostop.py);
   - the "Test data" tab and CSV with what the run created, for cleanup (common/test_data.py, on
-    common/record_list.py; download tests add a "Downloads" tab the same way, common/download_log.py).
+    common/record_list.py; download tests add a "Downloads" tab the same way, common/download_log.py);
+  - the "Failed requests" tab and CSV: every failed request with its time, duration, cf-ray, response headers and
+    the start of its body, without signatures or tokens (common/failure_log.py).
 
 File upload tests also import common.upload (the upload-* fields and the presigned upload steps), and list page
 tests common.table (the table-* fields, paging and search), and tests that open files through the proxy
@@ -23,6 +25,7 @@ appear when such a test is loaded.
 from common import autostop  # noqa: F401  (stops the run when every user has finished its work)
 from common import cases  # noqa: F401  (the case dropdown that fills in the start form, for tests that have cases)
 from common import dashboard  # noqa: F401  (adds the custom parameter filter; Start needs exactly one user class)
+from common import failure_log  # noqa: F401  (adds the "Failed requests" tab: every failed request, with its headers)
 from common import run_status  # noqa: F401  (adds the run-by field, the "Load test running" banner, Stop check)
 from common import test_data  # noqa: F401  (adds the "Test data" tab and CSV to the dashboard)
 from common.auth import auth_headers, report_missing_token, token
