@@ -19,20 +19,25 @@ against the asset's size, so a cut-off download is a failure.
 The files to open are uploaded once per run, by the first user that asks (`TestFiles`); the other users wait for it.
 Each user then gets a file of its own (`TestFiles.assign`) and opens only that one.
 
-Cache: on sandbox the proxy sits behind Cloudflare, which caches its answers (a cache rule for this host). Its
-cache key is the whole URL, signature included (measured 2026-12-06/07: the same signed URL twice gave
-`cf-cache-status: HIT`; two different signed URLs for the same file both reached Linode, with different
-x-amz-request-ids). A signed link has no random part: it depends on the file, the second it was signed in and its
-expiry (getSignedUrlByPath, AWS SDK v3). So two requests for the same file's link in the same second get the same
-URL, and the second download is a HIT that never reaches the proxy. Hence:
-  - one file per user (download-files 0, or at least the number of users; Start refuses fewer), so users never
-    share a link;
+Cache: on sandbox the proxy (nginx) keeps a cache of the files it sent (proxy_cache, GET 200 only; SRE,
+2026-12-07). Its key is the whole URL, signature included (it was the path only until 2026-12-07, which served any
+signature from the cache: changed after this test found it). A signed link has no random part: it depends on the
+file, the second it was signed in and its expiry (getSignedUrlByPath, AWS SDK v3). So two requests for the same
+file's link in the same second get the same URL, and the second download comes from the cache, not from Linode.
+Hence:
+  - one file per user (download-files 0, or at least the number of users that download; Start refuses fewer), so
+    users never share a link;
   - a user asks for its next link at least LINK_SPACING_SECONDS after the previous one was answered (`LinkClock`);
     a 15 MB download takes longer anyway, this only waits after a fast one (a small rehearsal file).
-As a safeguard, step 2's row is split by Cloudflare's answer (`cache_status`): its own value, "(MISS)", "(HIT)",
-"(DYNAMIC)", "(EXPIRED)", "(BYPASS)", ..., and "(none)" without the header. A HIT (or another answer served from
-Cloudflare's cache: STALE, UPDATING, REVALIDATED) means the proxy didn't send that file, so the run's proxy CPU is
-not valid.
+Step 2's row is split by both caches' answers: "(cf DYNAMIC, nginx MISS)", ... (`row_label`):
+  - nginx, the proxy's own cache: `X-Cache-Status` ($upstream_cache_status, on since 2026-12-09). MISS (also
+    EXPIRED, BYPASS, ...) means the file came from Linode; HIT means the proxy answered from its cache disk and
+    Linode never saw the request.
+  - Cloudflare, in front of the proxy: `cf-cache-status`. Almost always DYNAMIC (not cached). A HIT (or STALE,
+    UPDATING, REVALIDATED) means the proxy didn't send that file, so the run's proxy CPU is not valid.
+"none" means the header is missing (or there was no answer). A download from nginx's cache also repeats the stored
+x-amz-request-id: the Downloads tab counts distinct request ids, which must equal the downloads
+(common/download_log.py).
 """
 
 import math
@@ -54,7 +59,8 @@ GRAPHQL_TIMEOUT = (10, 60)
 DOWNLOAD_TIMEOUT = (10, 60)
 CHUNK_BYTES = 1024 * 1024
 MAX_FILES = 20  # each one is a 15 MB file left in the bucket per run, so also the most users of a download run
-CACHE_HEADER = "cf-cache-status"
+CACHE_HEADER = "cf-cache-status"  # Cloudflare's cache
+PROXY_CACHE_HEADER = "x-cache-status"  # nginx's cache on the proxy ($upstream_cache_status)
 # The backend signs links to the second: two links for the same file at least this far apart always differ.
 LINK_SPACING_SECONDS = 1.0
 
@@ -70,7 +76,7 @@ def _download_fields(parser):
     parser.add_argument("--download-files", type=int, default=0,
                         help="Download tests, optional: files uploaded once at Start, one per user (0 = as many as "
                              f"users; at most {MAX_FILES}, never fewer than users: two users on one file can get the "
-                             "same signed link in the same second, which Cloudflare then answers from its cache)")
+                             "same signed link in the same second, which the proxy's cache then answers)")
     parser.add_argument("--download-opens-per-user", type=int, default=20,
                         help="Download tests, optional: files each user opens, one after another; then it is done "
                              "(0 = repeat until stopped)")
@@ -89,19 +95,22 @@ def _download_limits(start):
     """Start refuses download settings that can't work: fewer files than users, too many, negative values."""
     if not opens_files(start.user_classes):
         return None  # hidden fields are still sent, but nothing reads them
-    files, users = start.number("download_files"), start.number("user_count")
+    files, all_users = start.number("download_files"), start.number("user_count")
+    users = download_users(start.user_classes, all_users)
+    who = "" if users is None else (
+        f"{users:g} users" if users == all_users else f"{users:g} users that download (of {all_users:g})")
     if files is not None and files < 0:
         return f"download-files is {files:g}: use 0 (one file per user) or more."
     if files is not None and files > MAX_FILES:
         return (f"download-files is {files:g}: the most is {MAX_FILES}. Every file stays in the bucket after the "
                 "run.")
     if files == 0 and users is not None and users > MAX_FILES:
-        return (f"download-files 0 means one file per user, and {users:g} users is more than {MAX_FILES} files. "
-                f"Use at most {MAX_FILES} users.")
+        return (f"download-files 0 means one file per user, and {who} is more than {MAX_FILES} files. "
+                f"Use at most {MAX_FILES} users that download.")
     if files and users is not None and files < users:
-        return (f"download-files is {files:g}, fewer than the {users:g} users: users sharing a file can get the "
-                "same signed link in the same second, and Cloudflare answers the second one from its cache (the "
-                "proxy never sees it). Use 0 (one file per user) or at least the number of users.")
+        return (f"download-files is {files:g}, fewer than the {who}: users sharing a file can get the "
+                "same signed link in the same second, and the proxy's cache answers the second one (Linode never "
+                "sees it). Use 0 (one file per user) or at least the number of users that download.")
     opens = start.number("download_opens_per_user")
     if opens is not None and opens < 0:
         return f"download-opens-per-user is {opens:g}: use 0 (repeat until stopped) or more."
@@ -109,6 +118,16 @@ def _download_limits(start):
     if pause is not None and pause < 0:
         return f"download-pause-seconds is {pause:g}: it can't be below 0."
     return None
+
+
+def download_users(user_classes, users):
+    """How many of `users` download: all of them, or the share a mixed test's class gives (`download_share`, e.g.
+    0.5 = every second user), rounded down. None when the user count isn't known."""
+    if users is None:
+        return None
+    share = min((getattr(c, "download_share", 1.0) for c in user_classes if getattr(c, "opens_files", False)),
+                default=1.0)
+    return float(math.floor(users * share)) if share < 1 else users
 
 
 def download_settings(opts):
@@ -158,17 +177,18 @@ def same_size(received, size_kb):
     return math.ceil(received / 1024) == size_kb
 
 
-def cache_status(headers):
-    """Cloudflare's answer about its cache, for a row name: its value as sent ("HIT", "MISS", "DYNAMIC", "EXPIRED",
-    "BYPASS", ...), "none" without the header (or without an answer at all).
+def cache_status(headers, header=CACHE_HEADER):
+    """A cache's answer, for a row name: the value of `header` as sent ("HIT", "MISS", "DYNAMIC", "EXPIRED",
+    "BYPASS", ...), "none" without the header (or without an answer at all). `header` is Cloudflare's by default;
+    PROXY_CACHE_HEADER for nginx's.
 
-    Cloudflare's values are a small, fixed set of words, so the rows still group well. A value that isn't one word of
+    Both caches answer with a small, fixed set of words, so the rows still group well. A value that isn't one word of
     letters is "unexpected", so an odd header can't split the table. Only the status: never the Age or anything else
     that changes per request.
     """
     value = ""
     for key, text in (headers or {}).items():
-        if key.lower() == CACHE_HEADER:
+        if key.lower() == header:
             value = (text or "").strip().upper()
             break
     if not value:
@@ -176,10 +196,15 @@ def cache_status(headers):
     return value if re.fullmatch(r"[A-Z]{1,20}", value) else "unexpected"
 
 
+def row_label(cloudflare, nginx):
+    """What step 2's row name ends with: both caches' answers, Cloudflare's first, as the request passes them."""
+    return f"(cf {cloudflare}, nginx {nginx})"
+
+
 def download(client, url, name, size_kb=None, timeout=None, chunk_bytes=CHUNK_BYTES, log=None):
     """GET the whole file at `url` and throw it away. Returns the bytes received, or None after recording a failure.
 
-    The row is `name` plus Cloudflare's cache status: "2 GET proxy 15 MB (MISS)", "(DYNAMIC)", "(none)", ... Its time
+    The row is `name` plus both caches' answers: "2 GET proxy 15 MB (cf DYNAMIC, nginx MISS)", ... Its time
     is until the last byte, not until the headers; its length is the bytes received. A failure names the status and
     a short summary, never the URL (it holds a signature).
 
@@ -189,7 +214,8 @@ def download(client, url, name, size_kb=None, timeout=None, chunk_bytes=CHUNK_BY
     started = time.perf_counter()
     received = 0
     timeout = timeout or DOWNLOAD_TIMEOUT
-    outcome = {"status": 0, "headers": None, "cache": "none", "result": "stopped"}  # "stopped" unless it ends
+    # "stopped" unless it ends
+    outcome = {"status": 0, "headers": None, "cache": "none", "proxy_cache": "none", "result": "stopped"}
 
     def fail(res, reason):
         res.failure(reason)
@@ -199,8 +225,9 @@ def download(client, url, name, size_kb=None, timeout=None, chunk_bytes=CHUNK_BY
         with client.get(url, name=name, timeout=timeout, stream=True, catch_response=True) as res:
             # The headers are here (or there was no answer at all: "none"); the row is reported when the block ends.
             headers = getattr(res, "headers", None)
-            outcome.update(status=res.status_code, headers=headers, cache=cache_status(headers))
-            res.request_meta["name"] = f"{name} ({outcome['cache']})"
+            outcome.update(status=res.status_code, headers=headers, cache=cache_status(headers),
+                           proxy_cache=cache_status(headers, PROXY_CACHE_HEADER))
+            res.request_meta["name"] = f"{name} {row_label(outcome['cache'], outcome['proxy_cache'])}"
             try:
                 if res.status_code != 200:
                     return fail(res, failure_reason(res))
@@ -225,11 +252,15 @@ def download(client, url, name, size_kb=None, timeout=None, chunk_bytes=CHUNK_BY
                     res.close()  # give the connection back; Stop may cut the read off
     finally:
         download_log.record_download(url, outcome["headers"], outcome["status"], outcome["cache"], received,
-                                     time.perf_counter() - started, outcome["result"], **(log or {}))
+                                     time.perf_counter() - started, outcome["result"],
+                                     proxy_cache=outcome["proxy_cache"], **(log or {}))
 
 
-def open_file(client, auth, asset_id, clock, step=1, test="", user=""):
+def open_file(client, auth, asset_id, clock, step=1, test="", user="", step_prefix=""):
     """Open one file like Stackboard's preview: its signed link (row `step`), then the file (row `step + 1`).
+
+    `step_prefix` goes before the row names ("D" gives "D1 asset url", "D2 GET proxy ..."), for a test that also
+    has rows of another kind (a mixed upload and download test).
 
     `clock` is the user's LinkClock: it keeps two of its link requests a second apart. `test` and `user` name the
     download on the Downloads tab. True when the whole file arrived.
@@ -238,13 +269,13 @@ def open_file(client, auth, asset_id, clock, step=1, test="", user=""):
     # so step 1 counts as failed.
     clock.wait()
     try:
-        asset = gql_post(client, f"{step} asset url", ASSET_QUERY, {"id": asset_id}, "asset", auth,
+        asset = gql_post(client, f"{step_prefix}{step} asset url", ASSET_QUERY, {"id": asset_id}, "asset", auth,
                          GRAPHQL_TIMEOUT, require=("url",))
     finally:
         clock.mark()
     if not asset:
         return False
-    return download(client, asset["url"], f"{step + 1} GET proxy {size_label(asset.get('size'))} MB",
+    return download(client, asset["url"], f"{step_prefix}{step + 1} GET proxy {size_label(asset.get('size'))} MB",
                     size_kb=asset.get("size"), log={"test": test, "user": user, "asset": asset_id}) is not None
 
 

@@ -85,8 +85,9 @@ Per user, 20 times one after another:
   for the same file → both reached Linode, different `x-amz-request-id`). A signed link has no random part (file,
   second, expiry: `getSignedUrlByPath`, AWS SDK v3), so two link requests for the same file in the same second get
   the same URL and the second is a HIT. Hence one file per user (`download-files` = user count; Start refuses fewer)
-  and a user's link requests at least 1 s apart. Row 2 is split by the `cf-cache-status` value as sent ((MISS), (DYNAMIC), (none), ...) as a safeguard: a HIT makes
-  the run's proxy CPU invalid. PUT is not cached.
+  and a user's link requests at least 1 s apart. Row 2 is split by both caches' answers as sent,
+  `(cf <cf-cache-status>, nginx <X-Cache-Status>)` (nginx sends `X-Cache-Status` since 2026-12-09, SRE), as a
+  safeguard: any HIT makes the run invalid. PUT is not cached.
 - **Auth:** sandbox Stackboard → DevTools → `localStorage.getItem('rata.token')`; works for 1 day.
 
 ## 5. Test data and cleanup

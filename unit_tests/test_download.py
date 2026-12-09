@@ -63,6 +63,37 @@ def test_start_refuses_download_settings_that_cant_work(fields, reason):
     assert (found is None) if reason is None else found.startswith(reason)
 
 
+MIXED_TEST = {"MixUser": type("MixUser", (), {"opens_files": True, "download_share": 0.5})}
+
+
+@pytest.mark.parametrize("fields, reason", [
+    ([("download_files", "0"), ("user_count", "40")], None),                   # 20 download: one file each
+    ([("download_files", "0"), ("user_count", "41")], None),                   # 20 download (rounded down)
+    ([("download_files", "10"), ("user_count", "20")], None),                  # 10 download, 10 files
+    ([("download_files", "0"), ("user_count", "42")],
+     "download-files 0 means one file per user, and 21 users that download (of 42)"),
+    ([("download_files", "9"), ("user_count", "20")], "download-files is 9, fewer than the 10 users that download (of 20)"),
+])
+def test_a_mixed_test_counts_only_the_users_that_download(fields, reason):
+    found = download._download_limits(pressed_start([("user_classes", "MixUser"), *fields], available=MIXED_TEST))
+    assert (found is None) if reason is None else found.startswith(reason)
+
+
+@pytest.mark.parametrize("classes, users, expected", [
+    ([DOWNLOAD_TEST["DownloadUser"]], 12, 12),
+    ([MIXED_TEST["MixUser"]], 12, 6), ([MIXED_TEST["MixUser"]], 13, 6), ([MIXED_TEST["MixUser"]], 1, 0),
+    ([MIXED_TEST["MixUser"]], None, None),
+    ([OTHER_TEST["ListUser"]], 12, 12),                                        # no download class: all (unused)
+])
+def test_download_users(classes, users, expected):
+    assert download.download_users(classes, users) == expected
+
+
+def test_an_unknown_user_count_is_not_checked_against_the_files():
+    start = pressed_start([("user_classes", "MixUser"), ("download_files", "3")], available=MIXED_TEST)
+    assert download._download_limits(start) is None
+
+
 def test_the_limits_are_only_for_download_tests():
     start = pressed_start([("user_classes", "ListUser"), ("download_files", "1"), ("user_count", "10")],
                           available=OTHER_TEST)
@@ -260,20 +291,33 @@ def test_cache_status(headers, status):
     assert download.cache_status(headers) == status
 
 
-def test_the_row_is_split_by_the_cache_status_without_the_age():
-    hit = Streamed(pieces=[b"a" * 1024], headers={"Content-Length": "1024", "cf-cache-status": "HIT", "Age": "13"})
+@pytest.mark.parametrize("headers, status", [
+    ({"X-Cache-Status": "MISS"}, "MISS"),           # nginx's header, any spelling of the name
+    ({"x-cache-status": "hit"}, "HIT"),
+    ({"x-cache-status": "EXPIRED"}, "EXPIRED"),
+    ({"cf-cache-status": "HIT"}, "none"),           # Cloudflare's header is not nginx's
+    ({"x-cache-status": "MISS from x"}, "unexpected"),
+])
+def test_nginx_cache_status(headers, status):
+    assert download.cache_status(headers, download.PROXY_CACHE_HEADER) == status
+
+
+def test_the_row_is_split_by_both_caches_without_the_age():
+    hit = Streamed(pieces=[b"a" * 1024], headers={"Content-Length": "1024", "cf-cache-status": "HIT", "Age": "13",
+                                                  "X-Cache-Status": "MISS"})
     fetch(hit, size_kb=1)
-    assert hit.request_meta["name"] == "2 GET proxy (HIT)"
+    assert hit.request_meta["name"] == "2 GET proxy (cf HIT, nginx MISS)"
     failed = Streamed(status=403, headers={"cf-cache-status": "MISS"}, text="<Error><Code>AccessDenied</Code></Error>")
     fetch(failed)
-    assert failed.request_meta["name"] == "2 GET proxy (MISS)"
+    assert failed.request_meta["name"] == "2 GET proxy (cf MISS, nginx none)"
     none = Streamed(status=0, raw=False, headers={})
     none.error = ConnectionError(ConnectionRefusedError())
     fetch(none)
-    assert none.request_meta["name"] == "2 GET proxy (none)"
-    dynamic = Streamed(pieces=[b"a" * 1024], headers={"Content-Length": "1024", "cf-cache-status": "DYNAMIC"})
-    fetch(dynamic, size_kb=1)
-    assert dynamic.request_meta["name"] == "2 GET proxy (DYNAMIC)"
+    assert none.request_meta["name"] == "2 GET proxy (cf none, nginx none)"
+    nginx_hit = Streamed(pieces=[b"a" * 1024], headers={"Content-Length": "1024", "cf-cache-status": "DYNAMIC",
+                                                        "x-cache-status": "HIT"})
+    fetch(nginx_hit, size_kb=1)
+    assert nginx_hit.request_meta["name"] == "2 GET proxy (cf DYNAMIC, nginx HIT)"
 
 
 def test_each_user_gets_a_file_of_its_own():
@@ -346,14 +390,16 @@ def fetch_logged(answer, size_kb=None):
 
 def test_every_download_is_listed_on_the_downloads_tab(downloads):
     fetch_logged(Streamed(pieces=[b"a" * 1024], headers={"Content-Length": "1024", "cf-cache-status": "DYNAMIC",
-                                                         "x-amz-request-id": "tx1", "Age": "0"}), size_kb=1)
+                                                         "X-Cache-Status": "MISS", "x-amz-request-id": "tx1",
+                                                         "Age": "0"}), size_kb=1)
     fetch_logged(Streamed(status=403, headers={"x-amz-request-id": "tx2"},
                           text="<Error><Code>AccessDenied</Code></Error>"))
     first, second = downloads.records
-    assert (first["result"], first["cache"], first["amz"], first["status"], first["user"]) == (
-        "ok", "DYNAMIC", "tx1", 200, 2)
+    assert (first["result"], first["cache"], first["proxy_cache"], first["amz"], first["status"], first["user"]) == (
+        "ok", "DYNAMIC", "MISS", "tx1", 200, 2)
     assert first["url"] == "https://proxy.test/f.stl" and "secret" not in str(first)
-    assert (second["result"], second["cache"], second["status"]) == ("status 403: AccessDenied", "none", 403)
+    assert (second["result"], second["cache"], second["proxy_cache"], second["status"]) == (
+        "status 403: AccessDenied", "none", "none", 403)
 
 
 def test_a_download_cut_off_by_stop_is_still_listed(downloads):
@@ -362,3 +408,16 @@ def test_a_download_cut_off_by_stop_is_still_listed(downloads):
     with pytest.raises(gevent.GreenletExit):
         fetch_logged(answer)
     assert downloads.records[0]["result"] == "stopped" and answer.closed
+
+
+def test_open_file_names_its_rows_with_the_prefix(monkeypatch):
+    names = []
+
+    def post(_client, name, *_args, **_kwargs):
+        names.append(name)
+        return {"url": "https://proxy.test/f.stl?X-Amz-Signature=s", "size": 15360}
+
+    monkeypatch.setattr(download, "gql_post", post)
+    monkeypatch.setattr(download, "download", lambda _client, _url, name, **_kwargs: names.append(name) or 1)
+    assert download.open_file(None, {}, "a1", download.LinkClock(), step_prefix="D")
+    assert names == ["D1 asset url", "D2 GET proxy 15 MB"]

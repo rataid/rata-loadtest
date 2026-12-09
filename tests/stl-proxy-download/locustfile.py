@@ -5,11 +5,11 @@ Each Locust user acts like one person clicking STL previews, one file after anot
 src/components/preview: one file per click; "Download file" uses the same URL). Per open (common/download.py):
   1. asset(id) { url }   (GraphQL, gateway: a fresh signed link on the proxy)
   2. GET the file        (Cloudflare -> proxy -> bucket; the whole file, read in pieces and thrown away)
-N users keep up to N downloads going at once. Cloudflare caches by the whole URL, and the backend signs links to
-the second, so users never share a file (one file per user) and a user asks for links at least a second apart:
-every open gets a link Cloudflare hasn't seen and reaches the proxy. Row 2 is split by Cloudflare's cache status
-(MISS, DYNAMIC, HIT, ..., none) as a safeguard: a HIT means the run's proxy CPU is not valid (README, "Cloudflare
-cache").
+N users keep up to N downloads going at once. Cloudflare and the proxy's nginx both cache by the whole URL, and the
+backend signs links to the second, so users never share a file (one file per user) and a user asks for links at
+least a second apart: every open gets a link no cache has seen and reaches Linode. Row 2 is split by both caches'
+answers ("(cf DYNAMIC, nginx MISS)", ...) as a safeguard: any HIT makes the run invalid (README, "Caches:
+Cloudflare and nginx").
 
 The files to open (one per user) are uploaded once per run, before any user opens one (rows 0.1 to 0.3,
 common/upload.py), and are listed on the Test data tab. After "download-opens-per-user" opens (default 20) the user is done and stays idle;

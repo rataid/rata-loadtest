@@ -21,7 +21,7 @@ When every user is done, the run stops by itself.
 
 N users keep up to N downloads going through the proxy at once. Cloudflare sits in front of the proxy and caches by
 the whole URL; users never share a file and every open gets a fresh signed link, so every open reaches the proxy
-(see "Cloudflare cache").
+(see "Caches: Cloudflare and nginx").
 
 ## Before the test
 
@@ -33,46 +33,44 @@ For this test:
 - **Data:** each run leaves one 15 MB file per user (`download-files`) in the sandbox bucket: 6, 10 or 12 files;
   see "After the test".
 
-## Cloudflare cache
+## Caches: Cloudflare and nginx
 
-`proxy-sandbox-dynamic.rata.id` goes through Cloudflare, and a cache rule for this host stores the files. Its cache
-key is the **whole URL, signature included** (sandbox, 2026-12-06/07):
-- the same signed URL twice: the second answer was `cf-cache-status: HIT` (`Age: 13`), from Cloudflare, without
-  reaching the proxy;
+A download passes two caches: Cloudflare (in front of `proxy-sandbox-dynamic.rata.id`), then nginx's own cache on
+the s3-proxy (`proxy_cache`, 10 minutes, archives not cached; SRE). Both use the **whole URL, signature included**,
+as the key (nginx since 2026-12-07; sandbox measurements 2026-12-06/07):
+- the same signed URL twice: the second answer came from a cache, without reaching Linode (the same
+  `x-amz-request-id`, or a Cloudflare `HIT` with an `Age`);
 - two different signed URLs for the same file: both reached Linode (different `x-amz-request-id`).
 
 A signed link has no random part: the backend signs it from the file, the current second and the expiry. So two
-requests for the same file's link in the same second get the **same URL**, and the second download is a HIT. Users
-starting together on one shared file would collide like that all the time. Hence:
+requests for the same file's link in the same second get the **same URL**, and the second download comes from a
+cache. Users starting together on one shared file would collide like that all the time. Hence:
 - **one file per user** (`download-files` 0, or at least the number of users; Start refuses fewer), so users never
   share a link;
 - a user asks for its next link at least 1 second after the previous one was answered. A 15 MB download takes
   longer anyway; this only waits after a fast one (a small rehearsal file).
 
 The test asks for a fresh signed link on every open (`asset(id) { url }`, as Stackboard does) and never reuses one,
-so no open is answered from Cloudflare's cache: every one reaches the proxy. Upload (`PUT`, row `0.2`) is not
+so no open should come from a cache: every one reaches the proxy and Linode. Upload (`PUT`, row `0.2`) is not
 cached.
 
-As a safeguard, row 2 is split by Cloudflare's answer, the value of `cf-cache-status` as sent:
+To check that, row 2 is split by both caches' answers, as sent: `(cf <cf-cache-status>, nginx <X-Cache-Status>)`,
+e.g. `2 GET proxy 15 MB (cf DYNAMIC, nginx MISS)`. `none` means the header was missing (also when there was no
+answer); `unexpected` a value that isn't one word (look at the header by hand).
 
-| Row ends in | Meaning (Cloudflare) | File sent by the s3-proxy? |
-|---|---|---|
-| `(MISS)` | not in the cache yet: fetched from the proxy, then stored | yes |
-| `(DYNAMIC)` | not eligible for caching (no cache rule applied to this request): fetched from the proxy | yes |
-| `(EXPIRED)` | in the cache but expired: fetched again from the proxy | yes |
-| `(BYPASS)` | the cache was skipped (e.g. the proxy's headers said so): fetched from the proxy | yes |
-| `(none)` | no `cf-cache-status` header at all (also when there was no answer) | yes, if the download succeeded |
-| `(HIT)` | served from Cloudflare's cache | **no** |
-| `(STALE)`, `(UPDATING)`, `(REVALIDATED)` | served from Cloudflare's cache (an old copy, or one checked with the proxy) | **no** |
-| `(unexpected)` | a value that isn't one word: look at the header by hand | unknown |
+| Cache | Answer | Meaning | Valid for sizing? |
+|---|---|---|---|
+| nginx (`X-Cache-Status`) | `MISS`, `EXPIRED`, `BYPASS` | the proxy fetched the file from Linode | yes |
+| nginx | `HIT` (also `STALE`, `UPDATING`, `REVALIDATED`) | the proxy answered from its cache disk: **Linode never saw it** | **no** for Linode; the proxy still sent the file |
+| Cloudflare (`cf-cache-status`) | `DYNAMIC`, `MISS`, `EXPIRED`, `BYPASS`, `none` | Cloudflare passed the request on to the proxy | yes |
+| Cloudflare | `HIT` (also `STALE`, `UPDATING`, `REVALIDATED`) | Cloudflare answered from its cache: **the proxy never saw it** | **no** |
 
-Case A on sandbox (2026-12-07) gave none of `HIT` or `MISS`: all 120 opens landed in what is now one of the
-"yes" rows (`DYNAMIC` or `none`), so they all reached the proxy. Write down the rows of every run.
+Expect only `(cf DYNAMIC, nginx MISS)` rows. Case A on sandbox (2026-12-07, before nginx sent `X-Cache-Status`)
+gave only `DYNAMIC` or no Cloudflare header. Write down the rows of every run.
 
-**A row served from Cloudflare's cache (`HIT`, `STALE`, `UPDATING`, `REVALIDATED`) means something changed** (the
-cache rule, or a link was reused): those opens didn't reach the proxy, so the run's proxy CPU in Grafana is not
-valid. Note it, find out why (SRE: the cache rule), and run again.
-Write down the HIT and MISS counts of every run.
+**Any HIT means something changed** (a cache rule, or a link was reused): those opens didn't reach Linode (nginx
+HIT) or the proxy (Cloudflare HIT), so the run is not valid for sizing. Note it, find out why (SRE), and run again.
+The Downloads tab's summary counts both (`… nginx HIT · … Cloudflare HIT`).
 
 ## Start a case in the Locust dashboard
 
@@ -86,7 +84,7 @@ Write down the HIT and MISS counts of every run.
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 20 (see "Cloudflare cache"). The cases set it to their user count |
+| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 20 (see "Caches: Cloudflare and nginx"). The cases set it to their user count |
 | `download-opens-per-user` | 20 | Files each user opens, one after another; then it is done. 0 = repeat until stopped |
 | `download-pause-seconds` | 0 | Pause between two opens of one user. 0 keeps N downloads going at once |
 | `upload-file-mb` | 0 = 15 MB | Size of the file to open, at most 100 (the proxy takes 30 MB per upload) |
@@ -126,7 +124,7 @@ Upload and view together (plan run M1) will be a separate test, `stl-proxy-mix` 
 |---|---|---|
 | `0.1 generatePresignedUploadUrl`, `0.2 PUT proxy (… MB)`, `0.3 createAssetFromKey` | The one-time upload of the file to open (once per run) | 1 each, no failures |
 | `1 asset url` | Backend call that gives the signed link (light: signing happens in `base`, no call to Linode) | Fast, no failures |
-| `2 GET proxy … MB (MISS)`, `(DYNAMIC)`, `(none)`, ... | One whole download, split by Cloudflare's cache status: the time a person waits for the STL to show | No failures; time steady as users increase. A row served from the cache (`HIT`, ...) makes the run invalid (see "Cloudflare cache") |
+| `2 GET proxy … MB (cf DYNAMIC, nginx MISS)`, ... | One whole download, split by both caches' answers: the time a person waits for the STL to show | No failures; time steady as users increase. A row with a `HIT` makes the run invalid (see "Caches: Cloudflare and nginx") |
 
 - Row 2's time runs until the last byte, and its size column is the bytes actually received.
 - Read the rows, not the **Aggregated** line: it mixes the one-time upload with the downloads.
@@ -144,9 +142,9 @@ single download to Cloudflare, the proxy and Linode:
 |---|---|
 | Time, Test, User, Asset id | when, which test, which Locust user (1, 2, ... in the run) and the file it opened |
 | URL (without signature) | scheme, host and path of the download link. The query (`X-Amz-Signature`, ...) is never shown or saved: it would let anyone download the file for an hour |
-| Status, cf-cache-status, Age | the answer: HTTP status, Cloudflare's cache status and `Age` (only on an answer from its cache) |
+| Status, X-Cache-Status (nginx), cf-cache-status, Age | the answer: HTTP status, the proxy's cache status, Cloudflare's cache status and `Age` (only on an answer from Cloudflare's cache) |
 | cf-ray | Cloudflare's id of the request: give it to SRE to find it in Cloudflare's logs |
-| x-amz-request-id | Linode's id of the request; missing when Linode never saw it (a `HIT`) |
+| x-amz-request-id | Linode's id of the request; missing on a Cloudflare `HIT`, and repeated (the stored one) on an nginx `HIT` |
 | URL fingerprint | the first 8 hex characters of the full URL's SHA-256: the same fingerprint twice means the same signed URL was used twice |
 | MB, Seconds, Result | bytes received, time until the last byte, and `ok` or the failure reason |
 
@@ -206,7 +204,8 @@ Then open `http://localhost:8089`. It runs the same Locust version as the VM.
 A local run is only for checking that the token, the settings and the steps work. Fill the start form as on the VM
 (Host, token, `run-by`) with small values: 1 user, `upload-file-mb` 1, `download-opens-per-user` 3. It uploads one
 real 1 MB test file to sandbox and downloads it 3 times, a second apart (a 1 MB download is fast, and the
-backend signs links to the second; see "Cloudflare cache"). Expect 3 rows `2 GET proxy 1 MB (MISS)` and no HIT. Don't run the real cases from a laptop: the downloads would
+backend signs links to the second; see "Caches: Cloudflare and nginx"). Expect 3 downloads in rows
+`2 GET proxy 1 MB (cf …, nginx MISS)` and no HIT. Don't run the real cases from a laptop: the downloads would
 measure your internet, not the proxy.
 
 ## After the test
@@ -239,7 +238,7 @@ Save the Locust report, the opened files CSV (latest run) and Grafana screenshot
 
 A run with any open served from the cache ("From cache" above 0) is not valid for sizing: say so in Notes.
 
-| Case | Downloads at once | Start–end (WIB) | Opens | Cache rows (e.g. `DYNAMIC 120`) | From cache (`HIT`, `STALE`, `UPDATING`, `REVALIDATED`) | Failed | Download time p50 / p95 | s3-proxy CPU total (peak) | Throttling | Proxy memory | Replicas / restarts | gateway / base | Notes |
+| Case | Downloads at once | Start–end (WIB) | Opens | Cache rows (e.g. `cf DYNAMIC, nginx MISS 120`) | From cache (nginx HIT / Cloudflare HIT) | Failed | Download time p50 / p95 | s3-proxy CPU total (peak) | Throttling | Proxy memory | Replicas / restarts | gateway / base | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | A | 6 | | | | | | | | | | | | | |
 | B (G1) | 10 | | | | | | | | | | | | | |

@@ -40,9 +40,10 @@ def test_a_download_row_has_its_headers_and_never_the_signature(downloads):
     headers = {"CF-Cache-Status": "MISS", "Age": "13", "CF-RAY": "8f1c2a3b4c5d6e7f-SIN",
                "x-amz-request-id": "tx000001", "Content-Length": "15728640"}
     row = download_log.record_download(SIGNED, headers, 200, "MISS", 15 * 1024 * 1024, 3.2149, "ok",
-                                       test="stl-proxy-download", user=3, asset="asset1")
+                                       proxy_cache="HIT", test="stl-proxy-download", user=3, asset="asset1")
     assert row["url"] == "https://proxy-sandbox-dynamic.rata.id/loadtest-download/file/a/b/f.stl"
-    assert (row["age"], row["ray"], row["amz"], row["cache"]) == ("13", "8f1c2a3b4c5d6e7f-SIN", "tx000001", "MISS")
+    assert (row["age"], row["ray"], row["amz"], row["cache"], row["proxy_cache"]) == (
+        "13", "8f1c2a3b4c5d6e7f-SIN", "tx000001", "MISS", "HIT")
     assert (row["status"], row["mb"], row["seconds"], row["result"]) == (200, 15.0, 3.21, "ok")
     assert (row["test"], row["user"], row["asset"]) == ("stl-proxy-download", 3, "asset1")
     assert row["fingerprint"] == download_log.fingerprint(SIGNED)
@@ -56,17 +57,19 @@ def test_no_answer_leaves_the_headers_empty(downloads):
 
 
 def test_the_summary_counts_downloads_request_ids_reused_urls_and_hits(downloads, monkeypatch):
-    def add(url, amz, cache):
-        download_log.record_download(url, {"x-amz-request-id": amz} if amz else {}, 200, cache, 1, 1.0, "ok")
+    def add(url, amz, cache, proxy_cache="MISS"):
+        download_log.record_download(url, {"x-amz-request-id": amz} if amz else {}, 200, cache, 1, 1.0, "ok",
+                                     proxy_cache=proxy_cache)
 
     monkeypatch.setitem(record_list._run_started, "at", "run 0")
-    add(SIGNED + "&old=1", "tx0", "HIT")           # an earlier run: not counted
+    add(SIGNED + "&old=1", "tx0", "HIT", "HIT")    # an earlier run: not counted
     monkeypatch.setitem(record_list._run_started, "at", "run 1")
     add(SIGNED + "&a=1", "tx1", "MISS")
     add(SIGNED + "&a=2", "tx2", "DYNAMIC")
     add(SIGNED + "&a=2", "", "HIT")                # the same URL again: Cloudflare answered, no request id
     add(SIGNED + "&a=2", "", "HIT")
-    add(SIGNED + "&a=3", "tx2", "none")            # a request id seen before
+    add(SIGNED + "&a=3", "tx2", "none", "HIT")     # nginx answered from its cache: the stored request id again
     summary = downloads.tab_rows()[0]
     assert summary["time"] == "Latest run" and summary["run"] == "run 1"
-    assert summary["url"] == ("5 downloads · 2 distinct request ids · 2 reused URL fingerprints · 2 HIT")
+    assert summary["url"] == ("5 downloads · 2 distinct request ids · 2 reused URL fingerprints · 1 nginx HIT · "
+                              "2 Cloudflare HIT")

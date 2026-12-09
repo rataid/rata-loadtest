@@ -145,21 +145,27 @@ def serve(port, mode, lifetime, get_delay):
                 self.send_header("Content-Length", str(size))
                 with lock:
                     request_id = f"tx{state['gets']:06d}"
-                # Cloudflare's cache status. "cache" mode: HIT, MISS, DYNAMIC, then no header, in turn, with an Age
-                # that changes every time (it must never reach a row name).
+                # Both caches' answers. "cache" mode takes 4 turns, with an Age that changes every time (it must
+                # never reach a row name): Cloudflare HIT (it keeps nginx's MISS from when it stored the file),
+                # both MISS, Cloudflare DYNAMIC with an nginx HIT (the stored request id again), then no header.
                 if mode == "cache":
                     with lock:
                         turn = state["gets"] % 4
                     if turn == 1:
                         self.send_header("CF-Cache-Status", "HIT")
+                        self.send_header("X-Cache-Status", "MISS")
                         self.send_header("Age", str(state["gets"]))
                         request_id = None  # answered by Cloudflare: Linode never saw it
                     elif turn == 2:
                         self.send_header("cf-cache-status", "MISS")
+                        self.send_header("X-Cache-Status", "MISS")
                     elif turn == 3:
                         self.send_header("cf-cache-status", "DYNAMIC")
+                        self.send_header("X-Cache-Status", "HIT")
+                        request_id = "txcached"  # answered by nginx: the id Linode gave when it was stored
                 elif mode == "ok":
                     self.send_header("cf-cache-status", "MISS")
+                    self.send_header("X-Cache-Status", "MISS")
                 if request_id:
                     self.send_header("x-amz-request-id", request_id)
                 self.send_header("CF-RAY", f"ray{request_id or 'hit'}-SIN")
@@ -319,10 +325,10 @@ def main(only):
               (r.state["asset_queries"], r.state["gets_done"]) == (15, 15),
               (r.state["asset_queries"], r.state["gets_done"]))
         check("rows 1 and 2: 15 each, 0 failures",
-              (count(r.rows, "POST 1 asset url"), count(r.rows, "GET 2 GET proxy 0.2 MB (MISS)")) == ((15, 0), (15, 0)),
+              (count(r.rows, "POST 1 asset url"), count(r.rows, "GET 2 GET proxy 0.2 MB (cf MISS, nginx MISS)")) == ((15, 0), (15, 0)),
               r.rows)
         check("row 2 counts the whole file (15 x 0.2 MB)",
-              abs(r.lengths.get("GET 2 GET proxy 0.2 MB (MISS)", 0) - 15 * 209715) < 15 * 50, r.lengths)
+              abs(r.lengths.get("GET 2 GET proxy 0.2 MB (cf MISS, nginx MISS)", 0) - 15 * 209715) < 15 * 50, r.lengths)
         check("each user downloads one file at a time", r.state["max"] <= 3, r.state["max"])
         check("each user keeps a file of its own: every file opened 5 times",
               sorted(r.state["asked_ids"]) == ["asset1"] * 5 + ["asset2"] * 5 + ["asset3"] * 5,
@@ -351,7 +357,8 @@ def main(only):
         check("request id and cf-ray of each download are listed",
               len({x["amz"] for x in r.downloads}) == 15 and all(x["ray"].endswith("-SIN") for x in r.downloads))
         check("summary: 15 downloads, 15 request ids, no reused URL, no HIT",
-              r.summary == "15 downloads · 15 distinct request ids · 0 reused URL fingerprints · 0 HIT", r.summary)
+              r.summary == "15 downloads · 15 distinct request ids · 0 reused URL fingerprints · 0 nginx HIT · "
+                           "0 Cloudflare HIT", r.summary)
         check("no failures", not r.errors, r.errors)
 
     @scenario
@@ -375,18 +382,21 @@ def main(only):
 
     @scenario
     def cloudflare_cache():
-        """Cloudflare answers HIT, MISS, DYNAMIC, or no cache header: row 2 is split by its value, without the Age"""
+        """Both caches answer in turn: row 2 is split by their values, without the Age"""
         r = run("cache", 8318, users=1, seconds=6, settings=("--download-opens-per-user", "8"))
         gets = {k: v for k, v in r.rows.items() if k.startswith("GET ")}
-        check("one row per cache status as Cloudflare sent it, (none) without it, 2 opens each, no failures",
-              gets == {"GET 2 GET proxy 0.2 MB (HIT)": (2, 0), "GET 2 GET proxy 0.2 MB (MISS)": (2, 0),
-                       "GET 2 GET proxy 0.2 MB (DYNAMIC)": (2, 0), "GET 2 GET proxy 0.2 MB (none)": (2, 0)}, gets)
+        row = "GET 2 GET proxy 0.2 MB "
+        check("one row per pair of cache answers as sent, none without them, 2 opens each, no failures",
+              gets == {row + "(cf HIT, nginx MISS)": (2, 0), row + "(cf MISS, nginx MISS)": (2, 0),
+                       row + "(cf DYNAMIC, nginx HIT)": (2, 0), row + "(cf none, nginx none)": (2, 0)}, gets)
         check("still a fresh signed link for every open", len(set(r.state["signatures"])) == 8)
-        check("the Downloads tab has each cache status, and an Age only where Cloudflare sent one",
-              sorted(x["cache"] for x in r.downloads) == ["DYNAMIC"] * 2 + ["HIT"] * 2 + ["MISS"] * 2 + ["none"] * 2
+        check("the Downloads tab has both cache answers, and an Age only where Cloudflare sent one",
+              sorted((x["cache"], x["proxy_cache"]) for x in r.downloads)
+              == [("DYNAMIC", "HIT")] * 2 + [("HIT", "MISS")] * 2 + [("MISS", "MISS")] * 2 + [("none", "none")] * 2
               and all(bool(x["age"]) == (x["cache"] == "HIT") for x in r.downloads), r.downloads)
-        check("summary: 8 downloads, 6 request ids (HITs have none), 2 HIT",
-              r.summary == "8 downloads · 6 distinct request ids · 0 reused URL fingerprints · 2 HIT", r.summary)
+        check("summary: 8 downloads, 5 request ids (Cloudflare HITs have none, nginx HITs repeat one), 2 HIT each",
+              r.summary == "8 downloads · 5 distinct request ids · 0 reused URL fingerprints · 2 nginx HIT · "
+                           "2 Cloudflare HIT", r.summary)
 
     @scenario
     def unlimited():
@@ -401,7 +411,7 @@ def main(only):
         r = run("get403", 8304, users=2, seconds=5)
         check("10 downloads, all failed", count(r.rows, "GET 2 GET proxy") == (10, 10), r.rows)
         check("one failure row without request ids or the URL",
-              list(get_errors(r).items()) == [("GET 2 GET proxy 0.2 MB (none) :: status 403: AccessDenied", 10)],
+              list(get_errors(r).items()) == [("GET 2 GET proxy 0.2 MB (cf none, nginx none) :: status 403: AccessDenied", 10)],
               get_errors(r))
         check("the failed downloads are on the Downloads tab with their reason",
               len(r.downloads) == 10 and all(x["status"] == 403 and x["result"] == "status 403: AccessDenied"

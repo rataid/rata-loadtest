@@ -3,12 +3,14 @@ The "Downloads" tab: one row per file a download test opened (common/download.py
 Cloudflare, the proxy and Linode, and to check that no signed link was used twice.
 
 Each row: when, which test and user, the asset, the URL **without its query** (scheme, host, path: the signature
-never leaves this module), the status, Cloudflare's cache status, Age and Ray id, Linode's x-amz-request-id, a
+never leaves this module), the status, nginx's cache status (X-Cache-Status, the proxy's own cache), Cloudflare's
+cache status, Age and Ray id, Linode's x-amz-request-id, a
 fingerprint of the full URL (the first 8 hex characters of its SHA-256: equal fingerprints mean the same signed URL,
 without showing it), MB, seconds and the result.
 
 On top of the tab, a summary of the latest run: downloads, distinct request ids, reused URL fingerprints (opens
-whose fingerprint an earlier open of the run already had) and HITs.
+whose fingerprint an earlier open of the run already had), nginx HITs (answered from the proxy's cache: Linode never
+saw them) and Cloudflare HITs (answered by Cloudflare: the proxy never saw them).
 
 Kept and exported like the Test data tab (common/record_list.py): in memory, in RATA_DOWNLOADS_FILE when set, else
 next to RATA_TEST_DATA_FILE as downloads.csv (on the VM: the same volume), and as "Download opened files CSV (latest
@@ -28,6 +30,7 @@ COLUMNS = [
     ("asset", "Asset id"),
     ("url", "URL (without signature)"),
     ("status", "Status"),
+    ("proxy_cache", "X-Cache-Status (nginx)"),
     ("cache", "cf-cache-status"),
     ("age", "Age"),
     ("ray", "cf-ray"),
@@ -76,9 +79,10 @@ def summarize(rows):
         if mark:
             reused += mark in seen
             seen.add(mark)
-    hits = sum(1 for row in rows if row.get("cache") == "HIT")
+    nginx_hits = sum(1 for row in rows if row.get("proxy_cache") == "HIT")
+    cloudflare_hits = sum(1 for row in rows if row.get("cache") == "HIT")
     text = (f"{downloads} downloads · {len(request_ids)} distinct request ids · {reused} reused URL fingerprints · "
-            f"{hits} HIT")
+            f"{nginx_hits} nginx HIT · {cloudflare_hits} Cloudflare HIT")
     return {"run": rows[0]["run"] if rows else "", "time": "Latest run", "url": text}
 
 
@@ -86,9 +90,10 @@ LIST = RecordList("downloads", "Downloads", COLUMNS, file=file_next_to("RATA_DOW
                   summary=summarize, csv_name="opened files")  # not "Download downloads CSV"
 
 
-def record_download(url, headers, status, cache, received, seconds, result, test="", user="", asset=""):
+def record_download(url, headers, status, cache, received, seconds, result, proxy_cache="", test="", user="",
+                    asset=""):
     """Add one download to the tab. `url` is the full signed URL: only its fingerprint and its part without the
-    query are kept."""
+    query are kept. `cache` is Cloudflare's cache status, `proxy_cache` nginx's (common/download.py)."""
     return LIST.add({
         "time": time.strftime("%H:%M:%S"),
         "test": test,
@@ -96,6 +101,7 @@ def record_download(url, headers, status, cache, received, seconds, result, test
         "asset": asset,
         "url": url_without_query(url),
         "status": status,
+        "proxy_cache": proxy_cache,
         "cache": cache,
         "age": header(headers, "age"),
         "ray": header(headers, "cf-ray"),
