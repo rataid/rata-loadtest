@@ -11,8 +11,12 @@ Half the users upload, half download (users 1, 3, 5, ... upload; 2, 4, 6, ... do
 - A downloading user is one person clicking STL previews, one file after another (common/download.py):
     D1 asset(id) { url }           (GraphQL, gateway: a fresh signed link on the proxy)
     D2 GET the file                (proxy -> bucket; the whole file, read in pieces and thrown away)
-  Each has a file of its own, uploaded once per run before the first open (rows D0.1 to D0.3), and keeps opening it
-  until every uploading user is done (or after download-opens-per-user opens, when that is not 0).
+  Each has a file of its own and keeps opening it until every uploading user is done (or after
+  download-opens-per-user opens, when that is not 0).
+
+Before either half starts, the files to open are uploaded once per run, 'upload-parallel' at a time (rows D0.1 to
+D0.3), then every user waits mix-start-gap-seconds (row D0.4), so Grafana shows the setup apart from the main load.
+Then both halves start together, so the uploads and the downloads overlap for the whole run.
 
 When every user is done, the run stops by itself (common/autostop.py). All uploaded files are listed on the Test
 data tab, every download on the Downloads tab.
@@ -20,6 +24,7 @@ data tab, every download on the Downloads tab.
 This file is only the flow. The test's specifics are in _config.py.
 """
 
+import logging
 import time
 
 import gevent
@@ -59,6 +64,7 @@ class StlProxyMixUser(HttpUser):
         self.opened = 0
         self.my_file = None  # a downloading user's own file, given on its first open
         self.links = LinkClock()  # its link requests a second apart
+        self.prepared = None  # the files to open (asset ids), once the setup and the gap are over
         self.auth = auth_headers(self.environment)
         self.ready = bool(token(self.environment))
         if not self.ready:
@@ -73,6 +79,10 @@ class StlProxyMixUser(HttpUser):
 
     @task
     def work(self):
+        if self.ready and self.prepared is None:
+            # Every user, of both halves, waits here until the files to open are uploaded and the gap is over. The
+            # first user does the setup; the others wait for it (common/download.py, TestFiles).
+            self.prepared = test_files.get(self.prepare)
         if self.role == "upload":
             self.upload_batch()
         else:
@@ -120,7 +130,7 @@ class StlProxyMixUser(HttpUser):
         if not self.ready or (limit and self.opened >= limit) or self.uploads_over():
             return self.done()
         if self.my_file is None:
-            if not test_files.get(self.upload_test_files):  # the first downloading user uploads them; the others wait
+            if not self.prepared:
                 test_files.report_none(self.environment)
                 return self.done()
             self.my_file = test_files.assign()  # a file of its own, for the whole run
@@ -136,27 +146,47 @@ class StlProxyMixUser(HttpUser):
         """True once every uploading user of this run is done: the downloads stop with them."""
         return config.roles.uploads_over(getattr(self.environment.runner, "target_user_count", None))
 
-    def upload_test_files(self):
-        """Once per run (the first downloading user only; the others wait): the files to open, one per downloading
-        user (download-files 0) or as many as set (rows D0.1 to D0.3). Their asset ids."""
-        ids = []
+    def prepare(self):
+        """Once per run, by the first user (the others wait): upload the files to open, one per downloading user
+        (download-files 0) or as many as set, 'upload-parallel' at a time (rows D0.1 to D0.3), then wait
+        mix-start-gap-seconds (row D0.4). Their asset ids."""
         users = getattr(self.environment.runner, "target_user_count", None) or 0
         downloading = int(users * config.DOWNLOAD_SHARE)
-        for index in range(files_to_upload(self.download.files, downloading)):
-            asset = upload_file(
-                self.client, self.auth,
-                file_name=config.stl_file_name("download", index),
-                file_kind=self.file_kind,
-                mime_type=config.STL_MIME_TYPE,
-                resource_key=config.RESOURCE_KEY,
-                size_mb=self.upload.file_mb,
-                proxy_endpoint=self.upload.proxy_endpoint,
-                test=config.TEST,
-                step_prefix="D0.",
-            )
-            if asset:
-                ids.append(asset["id"])
+        count = files_to_upload(self.download.files, downloading)
+        self.pool = Pool(max(1, self.upload.parallel))
+        jobs = [self.pool.spawn(self.upload_test_file, index) for index in range(count)]
+        self.pool.join()
+        ids = [job.value["id"] for job in jobs if job.value]
+        if ids:
+            self.gap()
         return ids
+
+    def upload_test_file(self, index):
+        """One file to open (rows D0.1 to D0.3): its asset, or None."""
+        return upload_file(
+            self.client, self.auth,
+            file_name=config.stl_file_name("download", index),
+            file_kind=self.file_kind,
+            mime_type=config.STL_MIME_TYPE,
+            resource_key=config.RESOURCE_KEY,
+            size_mb=self.upload.file_mb,
+            proxy_endpoint=self.upload.proxy_endpoint,
+            test=config.TEST,
+            step_prefix="D0.",
+        )
+
+    def gap(self):
+        """Wait mix-start-gap-seconds with nothing running, so the setup's bump on Grafana is over before the main
+        load starts. One row, D0.4, when it ends: the main load starts at that moment."""
+        seconds = config.start_gap_seconds(self.environment.parsed_options)
+        if not seconds:
+            return
+        logging.info("stl-proxy-mix: files to open are ready; waiting %g s before the main load", seconds)
+        gevent.sleep(seconds)
+        self.environment.events.request.fire(
+            request_type="WAIT", name=config.GAP_ROW, response_time=seconds * 1000, response_length=0,
+            exception=None, context={})
+        logging.info("stl-proxy-mix: main load starts now")
 
     # ------------------------------------------------------------ both
 

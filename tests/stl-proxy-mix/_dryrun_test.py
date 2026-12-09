@@ -45,7 +45,8 @@ def serve(port, mode, lifetime, put_delay, get_delay):
     state = {"presign": 0, "puts": 0, "puts_running": 0, "puts_max": 0, "assets_created": 0, "asset_queries": 0,
              "gets": 0, "gets_done": 0, "gets_running": 0, "gets_max": 0, "auth_on_proxy": 0,
              "auth_missing_on_gql": 0, "gql": 0, "signatures": [], "asked_ids": [], "names": [],
-             "last_upload_done": 0.0, "get_started": []}
+             "last_upload_done": 0.0, "get_started": [], "test_puts_running": 0, "test_puts_max": 0,
+             "test_files_ready": 0.0, "first_batch_presign": 0.0}
     sizes = {}  # storage key -> bytes received by PUT
     assets = {}  # asset id -> storage key
     lock = threading.Lock()
@@ -78,6 +79,8 @@ def serve(port, mode, lifetime, put_delay, get_delay):
                 with lock:
                     state["presign"] += 1
                     state["names"].append(name)
+                    if "mix_stage_" in name and not state["first_batch_presign"]:
+                        state["first_batch_presign"] = time.time()
                 path = f"/loadtest-mix/file/a/b/{name}"
                 url = f"http://127.0.0.1:{port}{path}?X-Amz-Signature=up-{name}"
                 self.send(200, json.dumps({"data": {"generatePresignedUploadUrl":
@@ -90,6 +93,8 @@ def serve(port, mode, lifetime, put_delay, get_delay):
                     assets[asset_id] = key
                     if "mix_stage_" in key:
                         state["last_upload_done"] = time.time()
+                    else:
+                        state["test_files_ready"] = time.time()
                 self.send(200, json.dumps({"data": {"createAssetFromKey": {"id": asset_id, "name": key, "size": 1}}}))
             else:  # asset(id)
                 asset_id = variables["id"]
@@ -114,6 +119,9 @@ def serve(port, mode, lifetime, put_delay, get_delay):
                 if batch:
                     state["puts_running"] += 1
                     state["puts_max"] = max(state["puts_max"], state["puts_running"])
+                else:
+                    state["test_puts_running"] += 1
+                    state["test_puts_max"] = max(state["test_puts_max"], state["test_puts_running"])
                 if self.headers.get("Authorization"):
                     state["auth_on_proxy"] += 1
                 sizes[key] = len(body)
@@ -125,9 +133,8 @@ def serve(port, mode, lifetime, put_delay, get_delay):
                 else:
                     self.send(200, "")
             finally:
-                if batch:
-                    with lock:
-                        state["puts_running"] -= 1
+                with lock:
+                    state["puts_running" if batch else "test_puts_running"] -= 1
 
         def do_GET(self):
             if self.path == "/__state":
@@ -233,7 +240,8 @@ def main(only):
                     time.sleep(0.2)
             values = {"--upload-file-mb": "0.2", "--upload-files-per-batch": "12", "--upload-parallel": "2",
                       "--download-opens-per-user": "0", "--download-files": "0", "--download-pause-seconds": "0",
-                      "--rata-token": "tok", "--upload-proxy-endpoint": base}
+                      "--rata-token": "tok", "--upload-proxy-endpoint": base,
+                      "--mix-start-gap-seconds": "0"}  # the gap has its own scenario
             values.update(dict(zip(settings[::2], settings[1::2])))
             args = ["-f", LOCUSTFILE, "--host", base]
             for key, value in values.items():
@@ -299,6 +307,9 @@ def main(only):
               == ((24, 0), (24, 0), (24, 0), (2, 0)), r.rows)
         check("the files to open are rows D0.1 to D0.3",
               all(count(r.rows, f"{m} D0.{n}") == (2, 0) for m, n in (("POST", 1), ("PUT", 2), ("POST", 3))), r.rows)
+        check("no batch upload started before the files to open were ready (both halves start together)",
+              0 < s["test_files_ready"] <= s["first_batch_presign"], (s["test_files_ready"], s["first_batch_presign"]))
+        check("no gap row with mix-start-gap-seconds 0", count(r.rows, "WAIT")[0] == 0, r.rows)
         opens = count(r.rows, "POST D1 asset url")
         check("downloads ran while uploading (rows D1, D2), no failures",
               opens[0] >= 4 and opens[1] == 0 and count(r.rows, "GET D2 GET proxy 0.2 MB (cf DYNAMIC, nginx MISS)") == opens,
@@ -324,6 +335,20 @@ def main(only):
               len(r.downloads) == s["gets"] and all(x["test"] == "stl-proxy-mix" for x in r.downloads)
               and r.summary.startswith(f"{s['gets']} downloads · {s['gets']} distinct request ids"), r.summary)
         check("no failures", not r.errors, r.errors)
+
+    @scenario
+    def gap():
+        """6 users, gap 2 s: the 3 files to open go up 2 at a time, then nothing for 2 s, then both halves"""
+        r = run("ok", 8410, users=6, seconds=25, settings=("--mix-start-gap-seconds", "2"), put_delay=0.5)
+        s = r.state
+        check("the files to open were uploaded in parallel (upload-parallel 2)", s["test_puts_max"] == 2,
+              s["test_puts_max"])
+        waited = s["first_batch_presign"] - s["test_files_ready"]
+        check("the main load started about 2 s after the files were ready", 1.9 <= waited <= 3.5, round(waited, 2))
+        check("one gap row, D0.4, no failures", count(r.rows, "WAIT D0.4 wait before the main load") == (1, 0), r.rows)
+        check("both halves ran, the run stopped by itself",
+              count(r.rows, "BATCH batch of 12 files") == (3, 0) and count(r.rows, "GET D2")[0] > 0
+              and r.stopped_by_itself, r.rows)
 
     @scenario
     def odd():

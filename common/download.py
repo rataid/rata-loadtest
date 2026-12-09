@@ -58,7 +58,7 @@ GRAPHQL_TIMEOUT = (10, 60)
 # download is fine and a stalled one fails.
 DOWNLOAD_TIMEOUT = (10, 60)
 CHUNK_BYTES = 1024 * 1024
-MAX_FILES = 20  # each one is a 15 MB file left in the bucket per run, so also the most users of a download run
+MAX_FILES = 40  # each one is a 15 MB file left in the bucket per run, so also the most users of a download run
 CACHE_HEADER = "cf-cache-status"  # Cloudflare's cache
 PROXY_CACHE_HEADER = "x-cache-status"  # nginx's cache on the proxy ($upstream_cache_status)
 # The backend signs links to the second: two links for the same file at least this far apart always differ.

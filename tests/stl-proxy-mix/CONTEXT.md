@@ -50,9 +50,13 @@ Filled in from the meeting of 2026-12-07 and the results of the upload and downl
   | B | 20 | 30 | 10 | the plan's M1 (`rencana-loadtest-ulang.md`) |
   | C | 24 | 36 | 12 | upload half = upload case E, which failed alone |
   | D | 40 | 60 | 20 | about 80 files at once: the busiest hour's 86 visitors as if all at once (upper bound) |
+  | E | 80 | 120 | 40 | twice D: headroom (30 files per uploading user) |
 
-  Each uploading user uploads one batch of 60 files of 15 MB; the downloading users open files until every
-  uploading user is done.
+  Each uploading user uploads one batch of 60 files of 15 MB (E: 30); the downloading users open files until every
+  uploading user is done. Before both halves start, the files to open are uploaded 3 at a time, then every user
+  waits 5 minutes (`mix-start-gap-seconds`), so Grafana's 5-minute average shows the setup apart from the main load.
+  Case D on 2026-12-09 ran before this wait: the files to open went up one by one (about 4 minutes) while the
+  uploads already ran, so the downloads only overlapped their last ~20 s.
 
 ## 4. Environment and limits
 
@@ -70,8 +74,8 @@ Filled in from the meeting of 2026-12-07 and the results of the upload and downl
 
 - **Label / prefix for created data:** resource key `loadtest_mix|file_asset_id`, bucket prefix `loadtest-mix/`,
   file names start with `loadtest-`.
-- **What the test creates:** per case, uploading users × 60 files + one file per downloading user, 15 MB each:
-  A 366 files (about 5.4 GB), B 610 (about 8.9 GB), C 732 (about 10.7 GB), D 1,220 (about 17.9 GB).
+- **What the test creates:** per case, uploading users × 60 files (E: 30) + one file per downloading user, 15 MB each:
+  A 366 files (about 5.4 GB), B 610 (about 8.9 GB), C 732 (about 10.7 GB), D 1,220 (about 17.9 GB), E 1,240 (about 18.2 GB).
 - **How to clean up:** by a person, from the Test data tab / CSV (`deleteAssets` with the asset ids). The test never
   deletes anything.
 

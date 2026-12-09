@@ -84,14 +84,14 @@ The Downloads tab's summary counts both (`… nginx HIT · … Cloudflare HIT`).
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 20 (see "Caches: Cloudflare and nginx"). The cases set it to their user count |
+| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 40 (see "Caches: Cloudflare and nginx"). The cases set it to their user count |
 | `download-opens-per-user` | 20 | Files each user opens, one after another; then it is done. 0 = repeat until stopped |
 | `download-pause-seconds` | 0 | Pause between two opens of one user. 0 keeps N downloads going at once |
 | `upload-file-mb` | 0 = 15 MB | Size of the file to open, at most 100 (the proxy takes 30 MB per upload) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | Where the test file is uploaded. Leave as is |
 
 Start refuses `download-files` below the number of users (users sharing a file can collide on one signed link)
-or over 20 (with 0, more than 20 users), and a negative opens or pause value, and says so on the form.
+or over 40 (with 0, more than 40 users), and a negative opens or pause value, and says so on the form.
 
 ## Cases
 

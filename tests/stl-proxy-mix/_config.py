@@ -34,9 +34,14 @@ DEFAULT_FILES_PER_BATCH = 60  # upload-files-per-batch 0 = this; as in the uploa
 DOWNLOAD_SHARE = 0.5
 
 # The custom parameters this test reads, in the order the form shows them (common/dashboard.py).
-FORM_FIELDS = ["mix-case", "upload-proxy-endpoint", "upload-", "download-"]
+FORM_FIELDS = ["mix-case", "mix-start-gap", "upload-proxy-endpoint", "upload-", "download-"]
 
 IDLE_SECONDS = 5
+
+# After the files to open are uploaded, every user waits this long before the main load (mix-start-gap-seconds), so
+# the setup's bump on Grafana is over first: 5 minutes, as Grafana's CPU panels average over 5 minutes.
+DEFAULT_START_GAP_SECONDS = 300.0
+GAP_ROW = "D0.4 wait before the main load"
 
 # The README's cases. Choosing one in the mix-case dropdown fills these fields on the start form, and Start checks
 # they still hold these values (common/cases.py). Every user count is even: half upload (3 files at once each, as
@@ -45,7 +50,8 @@ IDLE_SECONDS = 5
 # A is what each test passed alone (upload 18 at once, 2026-12-02; download 12 at once, 2026-12-07); B is the plan's
 # M1 (rencana-loadtest-ulang.md); C has the upload test's failing case E as its upload half.
 _CASE = {"upload-file-mb": 15.0, "upload-files-per-batch": 60, "upload-batches-per-user": 1, "upload-parallel": 3,
-         "download-files": 0, "download-opens-per-user": 0, "download-pause-seconds": 0.0}
+         "download-files": 0, "download-opens-per-user": 0, "download-pause-seconds": 0.0,
+         "mix-start-gap-seconds": DEFAULT_START_GAP_SECONDS}
 CASES = {
     "A 18 up + 6 down": {"user_count": 12, "spawn_rate": 12, **_CASE, "run_time": "30m",
                          "profile": "mix-caseA-{date}"},
@@ -53,10 +59,14 @@ CASES = {
                           "profile": "mix-caseB-{date}"},
     "C 36 up + 12 down": {"user_count": 24, "spawn_rate": 24, **_CASE, "run_time": "40m",
                           "profile": "mix-caseC-{date}"},
-    # About 80 files moving at once (the 86 visitors of the busiest hour, as if all at the same moment). 20
-    # downloading users is the most download-files allows (common/download.py, MAX_FILES).
+    # About 80 files moving at once (the 86 visitors of the busiest hour, as if all at the same moment).
     "D 60 up + 20 down": {"user_count": 40, "spawn_rate": 40, **_CASE, "run_time": "60m",
                           "profile": "mix-caseD-{date}"},
+    # Twice D, for the headroom above the busiest hour. 40 downloading users is the most download-files allows
+    # (common/download.py, MAX_FILES). 30 files per uploading user instead of 60: the batch still lasts minutes
+    # with 120 at once, and the run leaves half the data (1,240 files, about 18 GB).
+    "E 120 up + 40 down": {"user_count": 80, "spawn_rate": 80, **{**_CASE, "upload-files-per-batch": 30},
+                           "run_time": "60m", "profile": "mix-caseE-{date}"},
 }
 
 
@@ -65,6 +75,28 @@ def _case_field(parser):
     add_case_field(parser, "mix-case", CASES,
                    "STL upload + download, optional: a case from the README; fills in users, ramp up, the upload "
                    "and download fields, Run time and Profile (custom = type them yourself)")
+
+
+@events.init_command_line_parser.add_listener
+def _gap_field(parser):
+    parser.add_argument("--mix-start-gap-seconds", type=float, default=DEFAULT_START_GAP_SECONDS,
+                        help="STL upload + download, optional: seconds every user waits after the files to open are "
+                             "uploaded, before the main load starts (row D0.4), so Grafana shows the setup apart; "
+                             "0 = no wait")
+
+
+def start_gap_seconds(opts):
+    return max(0.0, float(getattr(opts, "mix_start_gap_seconds", DEFAULT_START_GAP_SECONDS) or 0.0))
+
+
+@start_check
+def _gap_not_negative(start):
+    if USER_CLASS not in [c.__name__ for c in start.user_classes]:
+        return None
+    gap = start.number("mix_start_gap_seconds")
+    if gap is not None and gap < 0:
+        return f"mix-start-gap-seconds is {gap:g}: use 0 (no wait) or more."
+    return None
 
 
 @start_check
