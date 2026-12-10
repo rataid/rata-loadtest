@@ -21,11 +21,11 @@ Follow [Run a test on the VM](../../README.md#run-a-test-on-the-vm) (sandbox fre
 For this test:
 - **User class:** `StlPresignUploadUser`.
 - **Data:** every case leaves files in the sandbox bucket (see the cases below): check the team is fine with the
-  amount before running B and C.
+  amount before running B, C and F (F alone leaves about 35 GB).
 
 ## Start a case in the Locust dashboard
 
-- **`stl-case`:** choose the case (`A normal`, `B busy`, `C worst`, `D 30 at once`, `E 36 at once`). It fills in Number of users, Ramp up, the
+- **`stl-case`:** choose the case (`A normal`, `B busy`, `C worst`, `D 30 at once`, `E 36 at once`, `F 240 at once`). It fills in Number of users, Ramp up, the
   `upload-*` fields, and under Advanced options Run time and Profile (`stl-caseB-<today>`), from the table below.
   Host is never filled. Start refuses if you change one of
   them afterwards; to run other values, choose `custom` and type them yourself.
@@ -71,13 +71,24 @@ One Locust user is one patient's drop, so one person with 3 patients at once is 
 | C worst | 2 people, 3 of the largest patients each | 6 | 6/s | 160 | 15 | 40m | 960 files, about 14 GB |
 | D 30 at once | Capacity: 30 uploads at the same time | 10 | 10/s | 60 | 15 | 30m | 600 files, about 8.8 GB |
 | E 36 at once | Capacity: 36 uploads at the same time (about the worst case of the Aligner imprint form) | 12 | 12/s | 60 | 15 | 30m | 720 files, about 10.5 GB |
+| F 240 at once | Capacity: 80 uploading users, 240 uploads at the same time | 80 | 80/s | 30 | 15 | 60m | 2,400 files, about 35 GB |
 
-B, D and E measure the proxy's CPU at 18, 30 and 36 uploads at the same time (users × `upload-parallel` 3). For
+B, D, E and F measure the proxy's CPU at 18, 30, 36 and 240 uploads at the same time (users × `upload-parallel` 3). For
 these, run the proxy with a fixed number of pods (no scaling during the run) and read the total CPU of all pods
 with a 1-minute rate, plus CPU throttling: a 5-minute rate hides short bursts.
 
 Run time is a cap with room to spare: case A on 2026-11-30 uploaded about 11 MB/s in total, so B takes about
 8 minutes, C about 22, D about 14 and E about 16. The cases are in `_config.py` (`CASES`); change them there and in this table together.
+
+**F** is 80 uploading users with no downloads next to them: twice the upload half of `stl-proxy-mix` case E (40
+users, 120 at once), with the same 30 files per user. Its download twin is `stl-proxy-download` case `D 80 at once`.
+It is not measured yet: mix case E uploaded about 42 MB/s next to as much download (2026-12-09), at which F takes
+about 14 minutes. Three things to know before running it:
+- It leaves about 35 GB in the sandbox bucket: agree on that with the team first.
+- An upload slower than Traefik's `readTimeout` fails with a Cloudflare `502` page (sandbox: 60 s by default, 300 s
+  since 2026-12-09). With 240 at once each upload gets a small share of the speed, so check the Seconds column of the
+  Failed requests tab: failures all above the limit mean the timeout, not the proxy.
+- All 240 uploads leave from one VM: check the VM's own CPU and network before reading slow uploads as the proxy's.
 
 Run them in order and stop if one fails: B only after A passes, C only after B.
 To find how far above real use the setup goes, B can be repeated with more users (e.g. 12, then 20), only if agreed
@@ -109,7 +120,7 @@ Write down the start and end time of every case.
 | `Unauthorized` on steps 1 or 3 | The token is wrong, or it expired during the run (it works for 1 day after login; Start already refuses an empty or expired one). Log in again, copy the new token and restart the case. |
 | `status 413` on step 2 | File over the proxy limit (30 MB). Only happens if `upload-file-mb` is above 30. |
 | `status 403: AccessDenied` on step 2 | Storage refused the link: it expired before the upload started (links last 5 minutes), or the proxy changed the request. |
-| `status 502` / `status 504` on step 2 | Proxy overloaded or timed out. This is what the test is looking for: note the case and the user count. |
+| `status 502` / `status 504` on step 2 | Proxy overloaded or timed out. This is what the test is looking for: note the case and the user count. A Cloudflare `502` page only on uploads longer than a fixed time (Failed requests tab, Seconds) is Traefik's `readTimeout` instead (found 2026-12-09: 60 s by default). |
 | `no response: ReadTimeout …` | No answer for 2 minutes (1 minute for the backend calls). The request hung. |
 | `no response: ConnectionError …` | The connection was refused or dropped. The name in brackets says which. |
 | `status 429`, or `status 403` with a Cloudflare page title | Cloudflare is blocking the test traffic (all from one VM IP), not a server failure. Ask SRE to allow the VM's IP. |
@@ -130,7 +141,7 @@ If `base` stays flat while the proxy carries the load, that shows the presign ch
 
 For the report:
 - Set the Grafana time range to the test window.
-- Take one screenshot per case (A to E), next to the Locust results for that case.
+- Take one screenshot per case (A to F), next to the Locust results for that case.
 
 ## Rehearsal on your own machine
 
@@ -156,7 +167,7 @@ Everything uses resource key `loadtest_presign|file_asset_id`:
 - **Database:** asset rows have resource key `loadtest_presign|file_asset_id`.
 
 Nothing is deleted automatically. Cases A, B and C together leave about 20 GB (1,395 files), D and E another
-19 GB (1,320 files), so clean up afterwards.
+19 GB (1,320 files), and F about 35 GB (2,400 files), so clean up afterwards.
 
 **What to delete:** the dashboard lists every file the test put in storage, from the moment its upload succeeded
 (also when the run was stopped right after).
@@ -189,3 +200,4 @@ Save the Locust report and Grafana screenshots of each run in `results/` (e.g. `
 | C | 6 | 160 | 15 MB | | | | | | | |
 | D | 10 | 60 | 15 MB | | | | | | | |
 | E | 12 | 60 | 15 MB | | | | | | | |
+| F | 80 | 30 | 15 MB | | | | | | | |

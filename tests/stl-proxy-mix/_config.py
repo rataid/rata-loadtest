@@ -62,9 +62,8 @@ CASES = {
     # About 80 files moving at once (the 86 visitors of the busiest hour, as if all at the same moment).
     "D 60 up + 20 down": {"user_count": 40, "spawn_rate": 40, **_CASE, "run_time": "60m",
                           "profile": "mix-caseD-{date}"},
-    # Twice D, for the headroom above the busiest hour. 40 downloading users is the most download-files allows
-    # (common/download.py, MAX_FILES). 30 files per uploading user instead of 60: the batch still lasts minutes
-    # with 120 at once, and the run leaves half the data (1,240 files, about 18 GB).
+    # Twice D, for the headroom above the busiest hour. 30 files per uploading user instead of 60: the batch still
+    # lasts minutes with 120 at once, and the run leaves half the data (1,240 files, about 18 GB).
     "E 120 up + 40 down": {"user_count": 80, "spawn_rate": 80, **{**_CASE, "upload-files-per-batch": 30},
                            "run_time": "60m", "profile": "mix-caseE-{date}"},
 }

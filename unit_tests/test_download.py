@@ -51,8 +51,10 @@ OTHER_TEST = {"ListUser": type("ListUser", (), {})}
     ([("download_files", str(download.MAX_FILES)), ("user_count", "1")], None),
     ([("download_files", "1"), ("user_count", "10")], "download-files is 1, fewer than the 10 users"),
     ([("download_files", "9"), ("user_count", "10")], "download-files is 9, fewer than the 10 users"),
-    ([("download_files", "0"), ("user_count", "41")], "download-files 0 means one file per user, and 41 users"),
-    ([("download_files", "41"), ("user_count", "41")], "download-files is 41: the most is 40"),
+    ([("download_files", "0"), ("user_count", "80")], None),                   # the most: case D of the STL test
+    ([("download_files", "80"), ("user_count", "80")], None),
+    ([("download_files", "0"), ("user_count", "81")], "download-files 0 means one file per user, and 81 users"),
+    ([("download_files", "81"), ("user_count", "81")], "download-files is 81: the most is 80"),
     ([("download_files", "-1")], "download-files is -1: use 0"),
     ([("download_opens_per_user", "-1")], "download-opens-per-user is -1"),
     ([("download_pause_seconds", "-0.5")], "download-pause-seconds is -0.5"),
@@ -68,10 +70,11 @@ MIXED_TEST = {"MixUser": type("MixUser", (), {"opens_files": True, "download_sha
 
 @pytest.mark.parametrize("fields, reason", [
     ([("download_files", "0"), ("user_count", "80")], None),                   # 40 download: one file each
-    ([("download_files", "0"), ("user_count", "81")], None),                   # 40 download (rounded down)
+    ([("download_files", "0"), ("user_count", "160")], None),                  # 80 download: the most
+    ([("download_files", "0"), ("user_count", "161")], None),                  # 80 download (rounded down)
     ([("download_files", "10"), ("user_count", "20")], None),                  # 10 download, 10 files
-    ([("download_files", "0"), ("user_count", "82")],
-     "download-files 0 means one file per user, and 41 users that download (of 82)"),
+    ([("download_files", "0"), ("user_count", "162")],
+     "download-files 0 means one file per user, and 81 users that download (of 162)"),
     ([("download_files", "9"), ("user_count", "20")], "download-files is 9, fewer than the 10 users that download (of 20)"),
 ])
 def test_a_mixed_test_counts_only_the_users_that_download(fields, reason):

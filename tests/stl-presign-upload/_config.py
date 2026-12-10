@@ -49,6 +49,10 @@ CASES = {
                      "profile": "stl-caseD-{date}"},
     "E 36 at once": {"user_count": 12, "spawn_rate": 12, "upload-files-per-batch": 60, **_CASE, "run_time": "30m",
                      "profile": "stl-caseE-{date}"},
+    # 80 uploading users (240 uploads at once): twice the upload half of the mixed test's case E (40 users, 120 at
+    # once), with no downloads next to it. 30 files per user as there, so the run leaves 2,400 files, about 35 GB.
+    "F 240 at once": {"user_count": 80, "spawn_rate": 80, "upload-files-per-batch": 30, **_CASE, "run_time": "60m",
+                      "profile": "stl-caseF-{date}"},
 }
 
 

@@ -43,6 +43,13 @@ CASES = {
                      "profile": "stldl-caseB-{date}"},
     "C 12 at once": {"user_count": 12, "spawn_rate": 12, "download-files": 12, **_CASE, "run_time": "20m",
                      "profile": "stldl-caseC-{date}"},
+    # The download half of the mixed test's case E (40 at once) doubled, with no uploads next to it: 80 users is
+    # also the most download-files allows (common/download.py, MAX_FILES). 40 opens per user instead of 20, so the
+    # downloads last well over 5 minutes (Grafana's CPU panels average over 5): 3,200 opens, about 47 GB through the
+    # proxy; 80 files (about 1.2 GB) stay in the bucket.
+    "D 80 at once": {"user_count": 80, "spawn_rate": 80, "download-files": 80,
+                     **{**_CASE, "download-opens-per-user": 40}, "run_time": "60m",
+                     "profile": "stldl-caseD-{date}"},
 }
 
 

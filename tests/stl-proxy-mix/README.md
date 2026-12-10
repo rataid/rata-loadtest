@@ -55,7 +55,7 @@ For this test:
 | `upload-batches-per-user` | 1 | Batches per uploading user; 0 = repeat until stopped (then the downloads go on too) |
 | `upload-parallel` | 3 | Files at the same time per uploading user (Stackboard uses 3) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | The proxy under test. Leave as is |
-| `download-files` | 0 | Files to open: 0 = one per downloading user (at most 40, so at most 80 users) |
+| `download-files` | 0 | Files to open: 0 = one per downloading user (at most 80, so at most 160 users) |
 | `download-opens-per-user` | 0 | Opens per downloading user; 0 = until every uploading user is done |
 | `download-pause-seconds` | 0 | Pause between two opens of one downloading user |
 
@@ -80,9 +80,9 @@ users, and a negative `mix-start-gap-seconds`.
   the same moment, a safe upper bound. Its upload half is far above what passed alone (18), so expect failures until the proxy is scaled; run it to
   find out by how much, and only after the proxy setting for it is agreed with SRE. (Ran on 2026-12-09 before the
   start-up wait existed: 0 failures, but the downloads only overlapped the last ~20 s of the uploads.)
-- **E** is twice D, for the headroom above it. 40 downloading users is the most the test allows (`download-files`
-  at most 40). 30 files per uploading user instead of 60 halves the data; with 120 uploads at once the batch still
-  lasts minutes.
+- **E** is twice D, for the headroom above it. 30 files per uploading user instead of 60 halves the data; with 120
+  uploads at once the batch still lasts minutes. (40 downloading users was the most `download-files` allowed when E
+  was written; it is 80 since 2026-12-10.)
 
 Run them in order, A first, and stop if one fails. The cases are in `_config.py` (`CASES`); change them there and
 in this table together.

@@ -92,5 +92,16 @@ def test_the_stl_cases_match_the_readme():
     assert {case: (v["user_count"], v["spawn_rate"], v["upload_files_per_batch"], v["upload_file_mb"])
             for case, v in values.items()} == {"A normal": (3, 3, 25, 15.0), "B busy": (6, 6, 60, 15.0),
                                                 "C worst": (6, 6, 160, 15.0), "D 30 at once": (10, 10, 60, 15.0),
-                                                "E 36 at once": (12, 12, 60, 15.0)}
+                                                "E 36 at once": (12, 12, 60, 15.0),
+                                                "F 240 at once": (80, 80, 30, 15.0)}
+    json.dumps(values)  # the page gets them as JSON
+
+
+def test_the_stl_download_cases_match_the_readme():
+    config = load_file("tests/stl-proxy-download/_config.py", "_stldl_config_for_cases")
+    values = case_values(config.CASES)
+    found = {case: (v["user_count"], v["spawn_rate"], v["download_files"], v["download_opens_per_user"],
+                    v["upload_file_mb"]) for case, v in values.items()}
+    assert found == {"A 6 at once": (6, 6, 6, 20, 15.0), "B 10 at once": (10, 10, 10, 20, 15.0),
+                     "C 12 at once": (12, 12, 12, 20, 15.0), "D 80 at once": (80, 80, 80, 40, 15.0)}
     json.dumps(values)  # the page gets them as JSON

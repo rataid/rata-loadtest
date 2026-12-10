@@ -1,7 +1,7 @@
 # Locust load test: opening STL files through the s3-proxy (sandbox)
 
 `locustfile.py` simulates people clicking STL previews in Stackboard, one file after another. It measures how much
-the Linode assets proxy (s3-proxy) uses when 6, 10 or 12 people download STL files at the same time, to size the
+the Linode assets proxy (s3-proxy) uses when 6, 10, 12 or 80 people download STL files at the same time, to size the
 proxy for prod (plan `rencana-loadtest-ulang.md`, run G1).
 
 Each Locust user does what Stackboard's preview does for every click (`src/components/preview`: one file per click;
@@ -16,7 +16,8 @@ Its byte count is checked against the asset's size, so a download that stops hal
 
 Once per run, before anyone opens anything, the first user uploads the files to open: one 15 MB STL per user
 (`download-files`, rows `0.1` to `0.3`, the same presigned upload as `stl-presign-upload`); the other users wait for
-it. Each user then gets a file of its own, opens it `download-opens-per-user` times (20) with no pause, and is done.
+it. Each user then gets a file of its own, opens it `download-opens-per-user` times (20; 40 in case D) with no pause,
+and is done.
 When every user is done, the run stops by itself.
 
 N users keep up to N downloads going through the proxy at once. Cloudflare sits in front of the proxy and caches by
@@ -30,7 +31,7 @@ For this test:
 - **User class:** `StlProxyDownloadUser`.
 - **Proxy setting:** for the capacity runs, the proxy has a fixed number of pods (see the plan: HPA min = max = 5),
   so scaling doesn't hide the CPU per download.
-- **Data:** each run leaves one 15 MB file per user (`download-files`) in the sandbox bucket: 6, 10 or 12 files;
+- **Data:** each run leaves one 15 MB file per user (`download-files`) in the sandbox bucket: 6, 10, 12 or 80 files;
   see "After the test".
 
 ## Caches: Cloudflare and nginx
@@ -74,7 +75,7 @@ The Downloads tab's summary counts both (`… nginx HIT · … Cloudflare HIT`).
 
 ## Start a case in the Locust dashboard
 
-- **`stldl-case`:** choose the case (`A 6 at once`, `B 10 at once`, `C 12 at once`). It fills in Number of users,
+- **`stldl-case`:** choose the case (`A 6 at once`, `B 10 at once`, `C 12 at once`, `D 80 at once`). It fills in Number of users,
   Ramp up, the `download-*` fields, `upload-file-mb`, and under Advanced options Run time and Profile
   (`stldl-caseB-<today>`). Host is never filled. Start refuses if you change one of them afterwards; to run other
   values, choose `custom` and type them yourself.
@@ -84,14 +85,14 @@ The Downloads tab's summary counts both (`… nginx HIT · … Cloudflare HIT`).
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 40 (see "Caches: Cloudflare and nginx"). The cases set it to their user count |
-| `download-opens-per-user` | 20 | Files each user opens, one after another; then it is done. 0 = repeat until stopped |
+| `download-files` | 0 = one per user | Files uploaded once at Start, one per user: each user opens only its own. At least the number of users, at most 80 (see "Caches: Cloudflare and nginx"). The cases set it to their user count |
+| `download-opens-per-user` | 20 (40 in case D) | Files each user opens, one after another; then it is done. 0 = repeat until stopped |
 | `download-pause-seconds` | 0 | Pause between two opens of one user. 0 keeps N downloads going at once |
 | `upload-file-mb` | 0 = 15 MB | Size of the file to open, at most 100 (the proxy takes 30 MB per upload) |
 | `upload-proxy-endpoint` | `https://proxy-sandbox-dynamic.rata.id` | Where the test file is uploaded. Leave as is |
 
 Start refuses `download-files` below the number of users (users sharing a file can collide on one signed link)
-or over 40 (with 0, more than 40 users), and a negative opens or pause value, and says so on the form.
+or over 80 (with 0, more than 80 users), and a negative opens or pause value, and says so on the form.
 
 ## Cases
 
@@ -106,14 +107,24 @@ One Locust user is one person clicking STL previews, one after another.
 | A 6 at once | 6 | 6 | 6/s | 20 | 15 MB | 15m | 120 opens, about 1.8 GB | 6 files, about 90 MB |
 | B 10 at once (G1) | 10 | 10 | 10/s | 20 | 15 MB | 20m | 200 opens, about 3 GB | 10 files, about 150 MB |
 | C 12 at once | 12 | 12 | 12/s | 20 | 15 MB | 20m | 240 opens, about 3.6 GB | 12 files, about 180 MB |
+| D 80 at once | 80 | 80 | 80/s | 40 | 15 MB | 60m | 3,200 opens, about 47 GB | 80 files, about 1.2 GB |
 
-`download-files` is the user count in every case (6, 10, 12). The files are uploaded one after another before the
-downloads start (rows `0.x`, about half a minute for 12): leave that minute out when reading Grafana.
+`download-files` is the user count in every case (6, 10, 12, 80). The files are uploaded one after another before the
+downloads start (rows `0.x`, about half a minute for 12, a few minutes for 80): leave that time out when reading
+Grafana.
 
-Run time is a cap with room to spare: a run usually ends by itself within a few minutes. The cases are in
+**D** is 80 people downloading at once, with no uploads next to them: twice the download half of `stl-proxy-mix`
+case E (40 at once, which ran without a failed download on 2026-12-09). 80 is the most the test allows
+(`download-files` at most 80). Each user opens its file 40 times instead of 20, so the downloads last well over
+5 minutes and Grafana's 5-minute panels show the full load. Its upload twin is `stl-presign-upload` case
+`F 240 at once` (80 uploading users). It is not measured yet: mix case E moved about 90 MB/s in total, at which D
+takes about 9 minutes. With 80 downloads from one VM, check the VM's own CPU and network before reading slow
+downloads as the proxy's.
+
+Run time is a cap with room to spare: A to C usually end by themselves within a few minutes. The cases are in
 `_config.py` (`CASES`); change them there and in this table together.
 
-Run them in order (A, B, C), with at least 10 minutes between runs so each run's graphs are apart and the proxy is
+Run them in order (A, B, C, D), with at least 10 minutes between runs so each run's graphs are apart and the proxy is
 back to rest. Write down the start and end time (WIB) of every run.
 
 Upload and view together (plan run M1) will be a separate test, `stl-proxy-mix` (to be written).
@@ -210,7 +221,7 @@ measure your internet, not the proxy.
 
 ## After the test
 
-The test never deletes anything. Each run leaves the files it uploaded at Start (one per user: 6, 10 or 12 files
+The test never deletes anything. Each run leaves the files it uploaded at Start (one per user: 6, 10, 12 or 80 files
 of 15 MB), with resource key
 `loadtest_download|file_asset_id`:
 - **Bucket:** under `loadtest-download/file/...` in `assets-dynamic-dev`.
@@ -243,3 +254,4 @@ A run with any open served from the cache ("From cache" above 0) is not valid fo
 | A | 6 | | | | | | | | | | | | | |
 | B (G1) | 10 | | | | | | | | | | | | | |
 | C | 12 | | | | | | | | | | | | | |
+| D | 80 | | | | | | | | | | | | | |
